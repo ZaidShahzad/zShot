@@ -809,8 +809,11 @@ enum ToolCursor {
         let arrow = NSCursor.arrow
         let arrowSize = arrow.image.size
         let badge: CGFloat = 12
-        // Room to the right for the badge; the arrow keeps the top-left corner, so its hot spot stays where it was.
-        let size = CGSize(width: arrowSize.width + badge + 2, height: arrowSize.height)
+        // The arrow image has padding around the visible arrow, so the badge is placed from the tip, not the image's edge:
+        // just right of the tip and a little below it, close without touching the arrow.
+        let tip = arrow.hotSpot
+        let badgeCenter = CGPoint(x: tip.x + 15, y: arrowSize.height - tip.y - 5)
+        let size = CGSize(width: max(arrowSize.width, badgeCenter.x + badge / 2 + 1), height: arrowSize.height)
         let image = NSImage(size: size, flipped: false) { _ in
             arrow.image.draw(in: CGRect(x: 0, y: size.height - arrowSize.height, width: arrowSize.width, height: arrowSize.height))
             let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
@@ -818,7 +821,7 @@ enum ToolCursor {
             if let symbol = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(configuration) {
                 let symbolSize = symbol.size
-                let box = CGRect(x: size.width - badge, y: size.height - badge, width: badge, height: badge)
+                let box = CGRect(x: badgeCenter.x - badge / 2, y: badgeCenter.y - badge / 2, width: badge, height: badge)
                 symbol.draw(in: CGRect(
                     x: box.midX - symbolSize.width / 2, y: box.midY - symbolSize.height / 2,
                     width: symbolSize.width, height: symbolSize.height))
