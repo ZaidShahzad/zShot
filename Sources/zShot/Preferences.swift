@@ -1,5 +1,4 @@
 import Foundation
-import ZShotCore
 
 @MainActor
 final class Preferences: ObservableObject {
@@ -10,7 +9,6 @@ final class Preferences: ObservableObject {
         static let saveFolder = "saveFolder"
         static let saveToFile = "saveToFile"
         static let copyToClipboard = "copyToClipboard"
-        static let tool = "tool"
         static let didRegisterLoginItem = "didRegisterLoginItem"
     }
 
@@ -34,12 +32,6 @@ final class Preferences: ObservableObject {
 
     @Published var copyToClipboard: Bool {
         didSet { defaults.set(copyToClipboard, forKey: Key.copyToClipboard) }
-    }
-
-    var toolStyle: ToolStyle {
-        didSet {
-            defaults.set(toolStyle.tool.rawValue, forKey: Key.tool)
-        }
     }
 
     var didRegisterLoginItem: Bool {
@@ -70,12 +62,5 @@ final class Preferences: ObservableObject {
 
         saveToFile = defaults.bool(forKey: Key.saveToFile)
         copyToClipboard = defaults.bool(forKey: Key.copyToClipboard)
-
-        let fallback = ToolStyle()
-        toolStyle = ToolStyle(
-            tool: defaults.string(forKey: Key.tool).flatMap(Tool.init(rawValue:)) ?? fallback.tool,
-            // Every Screenshot starts in red at medium thickness; only the tool carries over.
-            swatch: fallback.swatch,
-            thickness: fallback.thickness)
     }
 }

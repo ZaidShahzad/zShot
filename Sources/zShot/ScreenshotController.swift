@@ -59,7 +59,8 @@ final class ScreenshotController {
         let entry = self.entry
         let mouse = NSEvent.mouseLocation
         let displays = panels.map { $0.screenFrame }
-        session = ScreenshotSession(displays: displays, windows: [], style: preferences.toolStyle, mouse: mouse)
+        // Every Screenshot starts from the defaults: the arrow, red, medium.
+        session = ScreenshotSession(displays: displays, windows: [], style: ToolStyle(), mouse: mouse)
         // Handles only need to stay on the display; the Dock and menu bar don't limit the highlight.
         session?.handleArea = panels.map { $0.screenFrame }
         // TEMP diagnostics for the handle cut-off bug; remove once fixed.
@@ -107,9 +108,6 @@ final class ScreenshotController {
     private func handle(_ input: Input) {
         guard session != nil else { return }
         let outcome = session?.handle(input)
-        if let style = session?.style, style != preferences.toolStyle {
-            preferences.toolStyle = style
-        }
         switch outcome {
         case nil:
             updateLift()
