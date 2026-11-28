@@ -282,8 +282,8 @@ private final class ToolbarButton: NSButton {
         super.draw(dirtyRect)
     }
 
-    /// A crisp half-point white outline under the dark icon: the icon in white, stamped one pixel out in eight directions.
-    /// On a 1x display a pixel is a whole point, so the ring is drawn at half strength to read as half as thick.
+    /// A faint, crisp white outline under the dark icon: the icon in white, stamped one pixel out in eight directions.
+    /// A pixel can't get thinner, so the ring is lightened instead: half strength on Retina, a quarter on 1x displays.
     /// The button then draws the dark icon on top.
     private func drawWhiteOutline() {
         guard let base = image else { return }
@@ -291,7 +291,7 @@ private final class ToolbarButton: NSButton {
         let size = icon.size
         let scale = window?.backingScaleFactor ?? 2
         let step = 1 / scale
-        let ringColor = NSColor.white.withAlphaComponent(scale >= 2 ? 1 : 0.5)
+        let ringColor = NSColor.white.withAlphaComponent(scale >= 2 ? 0.5 : 0.25)
         let white = NSImage(size: size, flipped: false) { rect in
             icon.draw(in: rect)
             ringColor.set()
