@@ -654,7 +654,7 @@ private final class CanvasView: NSView {
 /// The eight resize handles of the Selection, or of the hovered window or display before there is one.
 /// Each display draws the part of each handle that falls on it.
 private final class HandlesView: NSView {
-    /// Corner handles are circles; edge handles are pills lying along their edge. White with a thin accent border.
+    /// Corner handles are circles; edge handles are pills lying along their edge. Green with a thin dark edge.
     private static let cornerSize = CGSize(width: 9, height: 9)
     private static let edgeLength: CGFloat = 18
     private static let edgeThickness: CGFloat = 7
@@ -667,9 +667,9 @@ private final class HandlesView: NSView {
             let size = Self.size(of: handle)
             dot.bounds = CGRect(origin: .zero, size: size)
             dot.cornerRadius = min(size.width, size.height) / 2
-            dot.backgroundColor = NSColor.white.cgColor
+            dot.backgroundColor = OverlayStyle.handle.cgColor
             dot.borderWidth = 1
-            dot.borderColor = OverlayStyle.handle.cgColor
+            dot.borderColor = NSColor.black.withAlphaComponent(0.3).cgColor
             dot.shadowColor = NSColor.black.cgColor
             dot.shadowOpacity = 0.3
             dot.shadowRadius = 1.5
@@ -835,6 +835,6 @@ enum ToolCursor {
 /// One color for Screenshot mode's outlines and pointers, so they always match.
 enum OverlayStyle {
     static let accent = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    /// The resize handles.
+    /// The resize handles and the chosen Toolbar button.
     static let handle = NSColor.systemGreen
 }

@@ -256,7 +256,7 @@ private enum GlassBackground {
     }
 }
 
-/// A Toolbar button, one and a half times the usual size. The chosen one gets a soft glass-style highlight centered in its own bounds.
+/// A Toolbar button, one and a half times the usual size. The chosen one gets a green highlight centered in its own bounds.
 private final class ToolbarButton: NSButton {
     static let side: CGFloat = 42
 
@@ -270,9 +270,9 @@ private final class ToolbarButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         if isChosen {
             let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 9, yRadius: 9)
-            NSColor.white.withAlphaComponent(0.22).setFill()
+            OverlayStyle.handle.withAlphaComponent(0.85).setFill()
             pill.fill()
-            NSColor.white.withAlphaComponent(0.35).setStroke()
+            NSColor.white.withAlphaComponent(0.3).setStroke()
             pill.lineWidth = 1
             pill.stroke()
         }
