@@ -45,14 +45,14 @@ final class Toolbar: NSView {
         let groups: [[NSView]] = [toolButtons, pickerButtons, [copy, close]]
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        stack.spacing = 3
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 9, bottom: 6, right: 9)
         for group in groups {
             for view in group {
                 stack.addArrangedSubview(view)
             }
             if let last = group.last {
-                stack.setCustomSpacing(20, after: last)
+                stack.setCustomSpacing(18, after: last)
             }
         }
         setFrameSize(stack.fittingSize)
@@ -94,7 +94,7 @@ final class Toolbar: NSView {
         let side = ToolbarButton.side
         let button = ToolbarButton(frame: NSRect(x: 0, y: 0, width: side, height: side))
         button.image = image
-        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
         button.imagePosition = .imageOnly
         button.isBordered = false
         button.tag = tag
@@ -159,7 +159,7 @@ final class Toolbar: NSView {
 
     private static func swatchImage(_ swatch: Swatch) -> NSImage {
         let color = swatch.cgColor
-        return NSImage(size: NSSize(width: 30, height: 30), flipped: false) { rect in
+        return NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let circle = rect.insetBy(dx: 2, dy: 2)
             context.setFillColor(color)
@@ -172,14 +172,14 @@ final class Toolbar: NSView {
     }
 
     private static func thicknessImage(_ thickness: Thickness) -> NSImage {
-        let width = thickness.lineWidth * 1.5
-        let image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+        let width = thickness.lineWidth * 1.25
+        let image = NSImage(size: NSSize(width: 27, height: 27), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.setStrokeColor(NSColor.black.cgColor)
             context.setLineWidth(width)
             context.setLineCap(.round)
-            context.move(to: CGPoint(x: rect.minX + 6, y: rect.midY))
-            context.addLine(to: CGPoint(x: rect.maxX - 6, y: rect.midY))
+            context.move(to: CGPoint(x: rect.minX + 5, y: rect.midY))
+            context.addLine(to: CGPoint(x: rect.maxX - 5, y: rect.midY))
             context.strokePath()
             return true
         }
@@ -197,8 +197,8 @@ final class ChoiceStrip: NSView {
     init() {
         super.init(frame: .zero)
         stack.orientation = .horizontal
-        stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        stack.spacing = 3
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 9, bottom: 6, right: 9)
         addSubview(stack)
         isHidden = true
     }
@@ -222,7 +222,7 @@ final class ChoiceStrip: NSView {
     }
 }
 
-/// The Toolbar's capsule background, shared by its choices: Liquid Glass on macOS 26, a blurred material before.
+/// The Toolbar's rounded background, shared by its choices: Liquid Glass on macOS 26, a blurred material before.
 @MainActor
 private enum GlassBackground {
     static func make() -> NSView {
@@ -240,14 +240,14 @@ private enum GlassBackground {
         return material
     }
 
-    /// Puts `background` behind everything in `view`, filling it as a capsule.
+    /// Puts `background` behind everything in `view`, filling it with the Toolbar's rounded corners.
     static func fit(_ background: NSView, in view: NSView) {
         if background.superview !== view {
             view.addSubview(background, positioned: .below, relativeTo: nil)
         }
         background.frame = view.bounds
         background.autoresizingMask = [.width, .height]
-        let radius = view.bounds.height / 2
+        let radius: CGFloat = 12
         if #available(macOS 26, *), let glass = background as? NSGlassEffectView {
             glass.cornerRadius = radius
         } else {
@@ -256,9 +256,9 @@ private enum GlassBackground {
     }
 }
 
-/// A Toolbar button, twice the usual size. The chosen one gets a soft glass-style highlight centered in its own bounds.
+/// A Toolbar button, one and a half times the usual size. The chosen one gets a soft glass-style highlight centered in its own bounds.
 private final class ToolbarButton: NSButton {
-    static let side: CGFloat = 52
+    static let side: CGFloat = 42
 
     var isChosen = false {
         didSet { if isChosen != oldValue { needsDisplay = true } }
@@ -269,7 +269,7 @@ private final class ToolbarButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         if isChosen {
-            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 14, yRadius: 14)
+            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 9, yRadius: 9)
             NSColor.white.withAlphaComponent(0.22).setFill()
             pill.fill()
             NSColor.white.withAlphaComponent(0.35).setStroke()
