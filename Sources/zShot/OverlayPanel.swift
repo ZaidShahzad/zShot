@@ -14,6 +14,8 @@ final class OverlayPanel: NSPanel {
     private let chrome: ChromeView
     private let canvas = CanvasView(frame: .zero)
     private let handles: HandlesView
+    /// The picked Annotation's dotted box and handles, the same as the Selection's.
+    private let pickedHandles: HandlesView
     private let sizeLabel = NSTextField(labelWithString: "")
     private let toolStrip = Toolbar()
     private var mouseDownInToolbar = false
@@ -25,6 +27,9 @@ final class OverlayPanel: NSPanel {
     private var renderedSwatch = Swatch.red
     /// The handle being dragged, as last rendered.
     private var draggedHandle: SelectionHandle?
+    /// The picked Annotation's box as last rendered, in global points, so the pointer turns into a hand or a resize pointer on it.
+    private var renderedPick: CGRect?
+    private var isMovingPicked = false
     private var isDrawing = false
     /// A text is being typed, so keys type into it instead of picking Tools.
     private var isTyping = false
@@ -36,6 +41,7 @@ final class OverlayPanel: NSPanel {
         backdrop = BackdropView(frame: bounds)
         chrome = ChromeView(frame: bounds)
         handles = HandlesView(frame: bounds)
+        pickedHandles = HandlesView(frame: bounds, outlined: true)
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
 
         // The shielding level sits above every other window, the Dock included, so nothing draws over Screenshot mode.
@@ -61,10 +67,12 @@ final class OverlayPanel: NSPanel {
 
         chrome.autoresizingMask = [.width, .height]
         handles.autoresizingMask = [.width, .height]
+        pickedHandles.autoresizingMask = [.width, .height]
         backdrop.addSubview(liftedView)
         backdrop.addSubview(chrome)
         backdrop.addSubview(canvas)
         backdrop.addSubview(handles)
+        backdrop.addSubview(pickedHandles)
         backdrop.addSubview(sizeLabel)
         backdrop.addSubview(toolStrip)
         backdrop.addSubview(toolStrip.choices)
@@ -142,14 +150,18 @@ final class OverlayPanel: NSPanel {
         CATransaction.setDisableActions(true)
         chrome.update(hole: hole, outline: handleRect.map(local))
         handles.update(rect: handleRect.map(local))
+        let pickedFrame = session.pickedFrame
+        pickedHandles.update(rect: pickedFrame.map(local))
         CATransaction.commit()
         renderedHandles = handleRect
         draggedHandle = session.activeHandle
+        isMovingPicked = session.isMovingPicked
         isDrawing = session.isDrawing
         isTyping = session.typingAnnotation != nil
-        // A new Selection or Tool changes the pointer without the mouse moving.
-        let pointerChanged = selection != nil
-            && (renderedSelection == nil || session.style.tool != renderedTool || session.style.swatch != renderedSwatch)
+        // A new Selection, Tool, or picked box changes the pointer without the mouse moving.
+        let pointerChanged = pickedFrame != renderedPick || (selection != nil
+            && (renderedSelection == nil || session.style.tool != renderedTool || session.style.swatch != renderedSwatch))
+        renderedPick = pickedFrame
         renderedSelection = selection
         renderedTool = session.style.tool
         renderedSwatch = session.style.swatch
@@ -232,12 +244,17 @@ final class OverlayPanel: NSPanel {
                 // A press anywhere else, such as one starting a mark, closes the Toolbar's choices.
                 toolStrip.closeChoices()
                 onInput?(.mouseDown(globalPoint(event)))
+                if isMovingPicked {
+                    NSCursor.closedHand.set()
+                }
             }
         case .leftMouseDragged:
             if mouseDownInToolbar {
                 super.sendEvent(event)
             } else {
-                if let draggedHandle {
+                if isMovingPicked {
+                    NSCursor.closedHand.set()
+                } else if let draggedHandle {
                     ResizeCursor.cursor(for: draggedHandle).set()
                 } else if isDrawing {
                     ToolCursor.cursor(for: renderedTool, in: renderedSwatch).set()
@@ -248,7 +265,10 @@ final class OverlayPanel: NSPanel {
             if mouseDownInToolbar {
                 super.sendEvent(event)
             } else {
-                onInput?(.mouseUp(globalPoint(event)))
+                let point = globalPoint(event)
+                onInput?(.mouseUp(point))
+                // A finished drag leaves the pointer as it was mid-drag, such as a closed hand, until the mouse moves.
+                updatePointer(at: point)
             }
             mouseDownInToolbar = false
         case .mouseMoved:
@@ -277,8 +297,17 @@ final class OverlayPanel: NSPanel {
         // While a mark is being drawn the pointer stays the tool, wherever it passes.
         if isDrawing {
             ToolCursor.cursor(for: renderedTool, in: renderedSwatch).set()
+        } else if isMovingPicked {
+            NSCursor.closedHand.set()
+        } else if let draggedHandle {
+            ResizeCursor.cursor(for: draggedHandle).set()
         } else if isOverToolbar(convertPoint(fromScreen: point)) {
             NSCursor.arrow.set()
+        } else if let pick = renderedPick, let handle = SelectionHandle.hit(point, in: pick, radius: ScreenshotSession.handleRadius) {
+            // The picked box takes a press before the Selection's handles, so its pointer does too.
+            ResizeCursor.cursor(for: handle).set()
+        } else if let pick = renderedPick, pick.contains(point) {
+            NSCursor.openHand.set()
         } else if let rect = renderedHandles,
                   let handle = SelectionHandle.hit(
                       point, in: rect,
@@ -457,7 +486,7 @@ private final class ChromeView: NSView {
         dim.fillRule = .evenOdd
         dim.path = CGPath(rect: bounds, transform: nil)
         coveredDim.fillColor = dimColor
-        border.fillColor = nil
+        OverlayStyle.styleOutline(border)
         windowShadow.fillColor = NSColor.black.cgColor
         windowShadow.shadowColor = NSColor.black.cgColor
         windowShadow.shadowOpacity = 0.55
@@ -525,7 +554,7 @@ private final class ChromeView: NSView {
         var area: CGRect?
         switch newHole {
         case .window(let target):
-            let width: CGFloat = 1
+            let width = OverlayStyle.outlineWidth
             let rect = target.frame
             let outline = Self.roundedRect(rect, radius: Self.windowCornerRadius)
             dimPath.addPath(outline)
@@ -535,11 +564,6 @@ private final class ChromeView: NSView {
                 let line = newOutline ?? rect
                 borderPath = Self.roundedRect(line.insetBy(dx: width / 2, dy: width / 2), radius: Self.windowCornerRadius - width / 2)
             }
-            border.strokeColor = OverlayStyle.accent.cgColor
-            border.lineWidth = width
-            // Short square dashes with gaps as wide.
-            border.lineDashPattern = [3, 3]
-            border.lineCap = .butt
             if !target.covered.isEmpty {
                 let covered = CGMutablePath()
                 covered.addRects(target.covered)
@@ -550,12 +574,8 @@ private final class ChromeView: NSView {
                 borderMask.path = visible
             }
         case .area(let rect):
-            let width: CGFloat = 1
             area = rect
-            borderPath = CGPath(rect: (newOutline ?? rect).insetBy(dx: width / 2, dy: width / 2), transform: nil)
-            border.strokeColor = OverlayStyle.accent.cgColor
-            border.lineWidth = width
-            border.lineDashPattern = [3, 3]
+            borderPath = OverlayStyle.outlinePath(newOutline ?? rect)
         case nil:
             break
         }
@@ -677,18 +697,25 @@ private final class CanvasView: NSView {
     }
 }
 
-/// The eight resize handles of the Selection, or of the hovered window or display before there is one.
-/// Each display draws the part of each handle that falls on it.
+/// The eight resize handles of the Selection, or of the hovered window or display before there is one, or of the picked
+/// Annotation. Each display draws the part of each handle that falls on it.
 private final class HandlesView: NSView {
     /// Corner handles are circles; edge handles are pills lying along their edge. Green with a thin dark edge.
     private static let cornerSize = CGSize(width: 9, height: 9)
     private static let edgeLength: CGFloat = 18
     private static let edgeThickness: CGFloat = 7
     private let dots: [CALayer] = SelectionHandle.allCases.map { _ in CALayer() }
+    /// The dotted line along the rect, for the picked Annotation's box. The Selection's line is ChromeView's, which masks it.
+    private let dottedLine: CAShapeLayer?
 
-    override init(frame: NSRect) {
+    init(frame: NSRect, outlined: Bool = false) {
+        dottedLine = outlined ? CAShapeLayer() : nil
         super.init(frame: frame)
         wantsLayer = true
+        if let dottedLine {
+            OverlayStyle.styleOutline(dottedLine)
+            layer?.addSublayer(dottedLine)
+        }
         for (handle, dot) in zip(SelectionHandle.allCases, dots) {
             let size = Self.size(of: handle)
             dot.bounds = CGRect(origin: .zero, size: size)
@@ -712,6 +739,11 @@ private final class HandlesView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        dottedLine?.contentsScale = window?.backingScaleFactor ?? 1
+    }
+
     private static func size(of handle: SelectionHandle) -> CGSize {
         switch handle {
         case .top, .bottom: return CGSize(width: edgeLength, height: edgeThickness)
@@ -723,6 +755,10 @@ private final class HandlesView: NSView {
     /// `rect` is the session's handle layout in this view's coordinates; nil hides every handle.
     /// Handles sit centered on the outline, straddling it. Call inside a transaction with actions disabled.
     func update(rect: CGRect?) {
+        if let dottedLine {
+            dottedLine.frame = bounds
+            dottedLine.path = rect.map(OverlayStyle.outlinePath)
+        }
         for (handle, dot) in zip(SelectionHandle.allCases, dots) {
             guard let rect, handle.isAvailable(on: rect, radius: ScreenshotSession.handleRadius) else {
                 dot.isHidden = true
@@ -875,4 +911,19 @@ enum OverlayStyle {
     static let accent = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     /// The resize handles and the chosen Toolbar button.
     static let handle = NSColor.systemGreen
+    static let outlineWidth: CGFloat = 1
+
+    /// The dotted line around the Selection and the picked Annotation: short square dashes with gaps as wide.
+    static func styleOutline(_ line: CAShapeLayer) {
+        line.fillColor = nil
+        line.strokeColor = accent.cgColor
+        line.lineWidth = outlineWidth
+        line.lineDashPattern = [3, 3]
+        line.lineCap = .butt
+    }
+
+    /// A square dotted line just inside `rect`.
+    static func outlinePath(_ rect: CGRect) -> CGPath {
+        CGPath(rect: rect.insetBy(dx: outlineWidth / 2, dy: outlineWidth / 2), transform: nil)
+    }
 }

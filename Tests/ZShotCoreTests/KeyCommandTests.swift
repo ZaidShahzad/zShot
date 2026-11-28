@@ -2,7 +2,9 @@ import Testing
 import ZShotCore
 
 @Test func keyMapping() {
-    #expect(Command.from(keyCode: 53, characters: "\u{1b}", command: false, shift: false) == .cancel)
+    #expect(Command.from(keyCode: 53, characters: "\u{1b}", command: false, shift: false) == .escape)
+    #expect(Command.from(keyCode: 51, characters: "\u{7f}", command: false, shift: false) == .delete)
+    #expect(Command.from(keyCode: 117, characters: "\u{F728}", command: false, shift: false) == .delete)
     #expect(Command.from(keyCode: 36, characters: "\r", command: false, shift: false) == .finish)
     #expect(Command.from(keyCode: 76, characters: "\u{3}", command: false, shift: false) == .finish)
     #expect(Command.from(keyCode: 8, characters: "c", command: true, shift: false) == .finish)

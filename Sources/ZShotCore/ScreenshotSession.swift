@@ -11,6 +11,10 @@ public enum Phase: Equatable, Sendable {
 
 public enum Command: Equatable, Sendable {
     case cancel, undo, redo, finish, fullDisplay
+    /// The Esc key: unpicks the picked Annotation, or with nothing picked, cancels.
+    case escape
+    /// Removes the picked Annotation.
+    case delete
     case selectTool(Tool)
     case selectSwatch(Swatch)
     case selectThickness(Thickness)
@@ -47,6 +51,8 @@ public struct ScreenshotSession: Sendable {
     public static let handleClearance: CGFloat = 6
     /// The same, next to the Dock or menu bar.
     public static let barClearance: CGFloat = 14
+    /// How far a picked Annotation's box sits outside its bounds.
+    public static let pickPadding: CGFloat = 4
 
     public let displays: [CGRect]
     /// Front to back.
@@ -64,6 +70,48 @@ public struct ScreenshotSession: Sendable {
     private var resize: Resize?
     /// Set only while annotating with no draft: the text being typed with the text Tool. A press anywhere commits it.
     private var typing: TextDraft?
+    /// The placed Annotation whose box and handles show, as an index into `history.annotations`. A press inside its box moves it
+    /// and its handles scale it. Only Annotations with `Shape.bounds` can be picked: so far, text.
+    public private(set) var pickedAnnotation: Int?
+    /// Set only while the picked Annotation is being moved or scaled.
+    private var transform: Transform?
+
+    /// A drag on the picked Annotation. It always works from the Annotation as it was at the press, so the drag is one step.
+    private struct Transform: Sendable {
+        let start: Annotation
+        let startBounds: CGRect
+        let press: CGPoint
+        /// Nil moves. A handle scales, keeping the opposite handle where it was.
+        let handle: SelectionHandle?
+        var current: Annotation
+
+        init(start: Annotation, startBounds: CGRect, press: CGPoint, handle: SelectionHandle?) {
+            self.start = start
+            self.startBounds = startBounds
+            self.press = press
+            self.handle = handle
+            current = start
+        }
+
+        func annotation(at point: CGPoint) -> Annotation {
+            let delta = CGVector(dx: point.x - press.x, dy: point.y - press.y)
+            var result = start
+            guard let handle else {
+                result.shape = start.shape.moved(by: delta)
+                return result
+            }
+            // The handle follows the pointer. The scale is how far along the line from the opposite handle it has gone,
+            // so corners scale smoothly in any direction and edges scale by their own axis.
+            let anchor = handle.opposite.point(in: startBounds)
+            let grabbed = handle.point(in: startBounds)
+            let reach = CGVector(dx: grabbed.x - anchor.x, dy: grabbed.y - anchor.y)
+            let lengthSquared = reach.dx * reach.dx + reach.dy * reach.dy
+            guard lengthSquared > 0 else { return start }
+            let along = (reach.dx + delta.dx) * reach.dx + (reach.dy + delta.dy) * reach.dy
+            result.shape = start.shape.scaled(by: along / lengthSquared, keeping: handle.opposite)
+            return result
+        }
+    }
 
     /// Takes the current color and thickness until it is committed, so changing either restyles it live.
     private struct TextDraft: Sendable {
@@ -84,8 +132,20 @@ public struct ScreenshotSession: Sendable {
         }
     }
 
-    /// The handle being dragged, while the Selection is being resized.
-    public var activeHandle: SelectionHandle? { resize?.handle }
+    /// The handle being dragged, while the Selection or the picked Annotation is being resized.
+    public var activeHandle: SelectionHandle? { resize?.handle ?? transform?.handle }
+
+    /// The picked Annotation is being dragged to a new place.
+    public var isMovingPicked: Bool {
+        guard let transform else { return false }
+        return transform.handle == nil
+    }
+
+    /// The picked Annotation's box as it should appear right now, its handles on its edges. Nil when nothing is picked.
+    public var pickedFrame: CGRect? {
+        guard let pickedAnnotation else { return nil }
+        return Self.box(of: transform?.current ?? history.annotations[pickedAnnotation])
+    }
 
     /// The rect whose handles show and can be grabbed: the Selection, or before there is one,
     /// the hovered window or the display under the pointer.
@@ -152,14 +212,24 @@ public struct ScreenshotSession: Sendable {
 
     /// The text being typed, as it should appear right now. Nil when no text is being typed; keys then type into it.
     public var typingAnnotation: Annotation? {
-        typing.map { Annotation(shape: .text($0.text, at: $0.origin), swatch: style.swatch, thickness: style.thickness) }
+        typing.map {
+            Annotation(shape: .text($0.text, at: $0.origin, size: style.thickness.fontSize), swatch: style.swatch, thickness: style.thickness)
+        }
     }
 
-    /// History plus the Annotation being drawn or typed, as it should appear right now.
+    /// History, with the picked Annotation where it is being dragged, plus the Annotation being drawn or typed,
+    /// as it should appear right now.
     public var annotations: [Annotation] {
-        if let typingAnnotation { return history.annotations + [typingAnnotation] }
-        guard case .annotating(_, let draft?) = phase else { return history.annotations }
-        return history.annotations + [draft.annotation(constrained: shiftDown)]
+        var shown = history.annotations
+        if let transform, let pickedAnnotation {
+            shown[pickedAnnotation] = transform.current
+        }
+        if let typingAnnotation {
+            shown.append(typingAnnotation)
+        } else if case .annotating(_, let draft?) = phase {
+            shown.append(draft.annotation(constrained: shiftDown))
+        }
+        return shown
     }
 
     /// The display a click selects when no window is under the pointer.
@@ -220,15 +290,28 @@ public struct ScreenshotSession: Sendable {
                 phase = .pressing(origin: point, hover: window(at: point))
             }
         case .annotating(let selection, _):
+            commitTransform()
             commitTyping()
-            if let handle = grabbedHandle(at: point, on: selection, reach: Self.handleGrabReach) {
+            // The picked Annotation's box comes first, so the Selection's handles never take a press meant for it.
+            if let grab = grabPicked(at: point) {
+                transform = grab
+            } else if let handle = grabbedHandle(at: point, on: selection, reach: Self.handleGrabReach) {
+                pickedAnnotation = nil
                 startResize(handle, on: selection, at: point)
-            } else if style.tool == .text {
-                if selection.contains(point) {
-                    typing = TextDraft(origin: point)
-                }
+            } else if let index = pickableAnnotation(at: point), let bounds = history.annotations[index].shape.bounds {
+                // A press on another placed Annotation picks it, whatever the Tool, and dragging on moves it.
+                // Its handles were not showing, so even a press near a corner moves it.
+                pickedAnnotation = index
+                transform = Transform(start: history.annotations[index], startBounds: bounds, press: point, handle: nil)
             } else {
-                phase = .annotating(selection: selection, draft: Draft(style: style, start: point))
+                pickedAnnotation = nil
+                if style.tool == .text {
+                    if selection.contains(point) {
+                        typing = TextDraft(origin: point)
+                    }
+                } else {
+                    phase = .annotating(selection: selection, draft: Draft(style: style, start: point))
+                }
             }
         case .pressing, .selecting:
             break
@@ -247,12 +330,16 @@ public struct ScreenshotSession: Sendable {
             draft.extend(to: point)
             phase = .annotating(selection: selection, draft: draft)
         case .annotating(let selection, .none):
-            guard let resize else { break }
-            let resized = resize.selection(to: point)
-            // A resized window is a plain area: it no longer matches the window, so it is no longer outlined or lifted as one.
-            if resized != selection {
-                selectedWindow = nil
-                phase = .annotating(selection: resized, draft: nil)
+            if var transform {
+                transform.current = transform.annotation(at: point)
+                self.transform = transform
+            } else if let resize {
+                let resized = resize.selection(to: point)
+                // A resized window is a plain area: it no longer matches the window, so it is no longer outlined or lifted as one.
+                if resized != selection {
+                    selectedWindow = nil
+                    phase = .annotating(selection: resized, draft: nil)
+                }
             }
         case .choosing:
             break
@@ -282,6 +369,7 @@ public struct ScreenshotSession: Sendable {
             phase = .annotating(selection: selection, draft: nil)
         case .annotating(_, .none):
             resize = nil
+            commitTransform()
         case .choosing:
             break
         }
@@ -291,16 +379,32 @@ public struct ScreenshotSession: Sendable {
         switch command {
         case .cancel:
             return .cancel
+        case .escape:
+            guard pickedAnnotation != nil else { return .cancel }
+            pickedAnnotation = nil
+            transform = nil
         case .undo:
             // Undo first drops the text being typed. With nothing typed yet it undoes the last Annotation as usual.
             let typedSomething = typingAnnotation.map { !$0.shape.isDegenerate } ?? false
             typing = nil
+            transform = nil
+            let count = history.annotations.count
             if !typedSomething && !history.undo() { return .cancel }
+            unpickIfCountChanged(from: count)
         case .redo:
+            transform = nil
+            let count = history.annotations.count
             history.redo()
+            unpickIfCountChanged(from: count)
+        case .delete:
+            guard let picked = pickedAnnotation else { return nil }
+            transform = nil
+            pickedAnnotation = nil
+            history.remove(at: picked)
         case .finish:
             guard case .annotating(let selection, let draft) = phase else { return nil }
             if let draft { commit(draft) }
+            commitTransform()
             commitTyping()
             phase = .annotating(selection: selection, draft: nil)
             return .finish(selection: selection, annotations: history.annotations)
@@ -340,12 +444,48 @@ public struct ScreenshotSession: Sendable {
         }
     }
 
-    /// Adds the text being typed as one Annotation, unless it is blank, and stops typing.
+    /// Adds the text being typed as one Annotation, unless it is blank, and picks it. Stops typing.
     private mutating func commitTyping() {
         if let typingAnnotation, !typingAnnotation.shape.isDegenerate {
             history.add(typingAnnotation)
+            pickedAnnotation = history.annotations.count - 1
         }
         typing = nil
+    }
+
+    /// Records the drag on the picked Annotation as one step, unless it went nowhere.
+    private mutating func commitTransform() {
+        if let transform, let pickedAnnotation, transform.current != transform.start {
+            history.replace(at: pickedAnnotation, with: transform.current)
+        }
+        transform = nil
+    }
+
+    /// A press on the picked Annotation: on one of its handles it scales, anywhere else in its box it moves.
+    private func grabPicked(at point: CGPoint) -> Transform? {
+        guard let pickedAnnotation else { return nil }
+        let annotation = history.annotations[pickedAnnotation]
+        guard let bounds = annotation.shape.bounds, let box = Self.box(of: annotation) else { return nil }
+        let handle = SelectionHandle.hit(point, in: box, radius: Self.handleRadius)
+        guard handle != nil || box.contains(point) else { return nil }
+        return Transform(start: annotation, startBounds: bounds, press: point, handle: handle)
+    }
+
+    /// The frontmost placed Annotation whose box holds `point`.
+    private func pickableAnnotation(at point: CGPoint) -> Int? {
+        history.annotations.indices.reversed().first { Self.box(of: history.annotations[$0])?.contains(point) == true }
+    }
+
+    /// Undo and redo keep the pick only through a move or resize. Any step that adds or removes shifts what the index points at.
+    private mutating func unpickIfCountChanged(from count: Int) {
+        if history.annotations.count != count {
+            pickedAnnotation = nil
+        }
+    }
+
+    /// The box a picked Annotation shows: its bounds, padded.
+    private static func box(of annotation: Annotation) -> CGRect? {
+        annotation.shape.bounds?.insetBy(dx: -pickPadding, dy: -pickPadding)
     }
 
     private func display(at point: CGPoint) -> CGRect? {

@@ -498,8 +498,9 @@ private func press(_ session: inout ScreenshotSession, _ keyCode: UInt16, _ type
     return session.handle(input)
 }
 
+/// A text the size its Thickness gives a new one.
 private func text(_ string: String, at point: CGPoint, swatch: Swatch = .red, thickness: Thickness = .medium) -> Annotation {
-    Annotation(shape: .text(string, at: point), swatch: swatch, thickness: thickness)
+    Annotation(shape: .text(string, at: point, size: thickness.fontSize), swatch: swatch, thickness: thickness)
 }
 
 private let textPoint = CGPoint(x: 1100, y: 840)
@@ -634,4 +635,217 @@ private let textPoint = CGPoint(x: 1100, y: 840)
     #expect(undo == nil)
     #expect(session.typingAnnotation == nil)
     #expect(session.history.annotations == [text("kept", at: textPoint)])
+}
+
+// MARK: Picking text
+
+/// `string` typed at `point` with the text Tool and committed, so it is picked.
+private func placedTextSession(_ string: String = "Hi", at point: CGPoint = textPoint) -> ScreenshotSession {
+    var session = textSession()
+    click(&session, at: point)
+    _ = session.handle(.typed(string))
+    _ = session.handle(.commitText)
+    return session
+}
+
+private func textLayout(_ annotation: Annotation?) -> (string: String, origin: CGPoint, size: CGFloat)? {
+    guard case .text(let string, let origin, let size)? = annotation?.shape else { return nil }
+    return (string, origin, size)
+}
+
+private func isNear(_ a: CGFloat, _ b: CGFloat) -> Bool {
+    abs(a - b) < 0.001
+}
+
+/// A whole-point press in the middle of the picked box, away from its handles.
+private func middle(of frame: CGRect) -> CGPoint {
+    CGPoint(x: frame.midX.rounded(), y: frame.midY.rounded())
+}
+
+private func key(_ keyCode: UInt16, _ characters: String) -> Input? {
+    Command.from(keyCode: keyCode, characters: characters, command: false, shift: false).map { Input.command($0) }
+}
+
+@Test func committingATextPicksItInABoxAroundItsBounds() throws {
+    let session = placedTextSession()
+    #expect(session.pickedAnnotation == 0)
+    let frame = try #require(session.pickedFrame)
+    let bounds = AnnotationRenderer.textBounds("Hi", at: textPoint, size: 24)
+    #expect(isNear(bounds.minX, textPoint.x) && isNear(bounds.maxY, textPoint.y))
+    #expect(bounds.width > 0 && bounds.height > 24)
+    #expect(frame == bounds.insetBy(dx: -ScreenshotSession.pickPadding, dy: -ScreenshotSession.pickPadding))
+}
+
+@Test func clickingAPlacedTextPicksItWithAnyTool() throws {
+    var session = placedTextSession()
+    let inside = middle(of: try #require(session.pickedFrame))
+    _ = session.handle(.command(.selectTool(.arrow)))
+    click(&session, at: CGPoint(x: 1300, y: 820))
+    #expect(session.pickedAnnotation == nil)
+    click(&session, at: inside)
+    #expect(session.pickedAnnotation == 0)
+
+    // With the text Tool too, and it starts no new text.
+    _ = session.handle(.command(.selectTool(.text)))
+    _ = session.handle(.command(.escape))
+    #expect(session.pickedAnnotation == nil)
+    click(&session, at: inside)
+    #expect(session.pickedAnnotation == 0)
+    #expect(session.typingAnnotation == nil)
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+}
+
+@Test func pressingAwayFromThePickedTextUnpicksItAndDraws() {
+    var session = placedTextSession()
+    _ = session.handle(.command(.selectTool(.arrow)))
+    drag(&session, from: CGPoint(x: 1300, y: 810), to: CGPoint(x: 1350, y: 840))
+    #expect(session.pickedAnnotation == nil)
+    #expect(session.history.annotations.map(\.shape) == [
+        .text("Hi", at: textPoint, size: 24),
+        .arrow(from: CGPoint(x: 1300, y: 810), to: CGPoint(x: 1350, y: 840)),
+    ])
+}
+
+@Test func draggingInsideThePickedTextMovesItByTheDragAsOneStep() throws {
+    var session = placedTextSession()
+    let press = middle(of: try #require(session.pickedFrame))
+    let end = CGPoint(x: press.x + 30, y: press.y - 5)
+    let moved = text("Hi", at: CGPoint(x: textPoint.x + 30, y: textPoint.y - 5))
+    _ = session.handle(.mouseDown(press))
+    #expect(session.isMovingPicked)
+    #expect(session.activeHandle == nil)
+    _ = session.handle(.mouseDragged(end))
+    #expect(session.annotations == [moved])
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    _ = session.handle(.mouseUp(end))
+    #expect(session.history.annotations == [moved])
+    #expect(session.pickedAnnotation == 0)
+    #expect(!session.isMovingPicked)
+
+    let undo = session.handle(.command(.undo))
+    #expect(undo == nil)
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    #expect(session.pickedAnnotation == 0)
+    _ = session.handle(.command(.redo))
+    #expect(session.history.annotations == [moved])
+}
+
+@Test func aClickOnThePickedTextAddsNoStep() throws {
+    var session = placedTextSession()
+    click(&session, at: middle(of: try #require(session.pickedFrame)))
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations.isEmpty)
+    #expect(session.pickedAnnotation == nil)
+}
+
+@Test func draggingACornerScalesTheTextKeepingTheOppositeCorner() throws {
+    var session = placedTextSession()
+    let frame = try #require(session.pickedFrame)
+    let before = AnnotationRenderer.textBounds("Hi", at: textPoint, size: 24)
+
+    // The bottom-right handle, dragged on to twice its distance from the top-left corner.
+    let press = CGPoint(x: frame.maxX, y: frame.minY)
+    _ = session.handle(.mouseDown(press))
+    #expect(session.activeHandle == .bottomRight)
+    let end = CGPoint(x: press.x + before.width, y: press.y - before.height)
+    _ = session.handle(.mouseDragged(end))
+    _ = session.handle(.mouseUp(end))
+    let grown = try #require(textLayout(session.history.annotations.first))
+    #expect(isNear(grown.size, 48))
+    #expect(isNear(grown.origin.x, textPoint.x) && isNear(grown.origin.y, textPoint.y))
+    #expect(session.activeHandle == nil)
+
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    _ = session.handle(.command(.redo))
+    #expect(textLayout(session.history.annotations.first).map { isNear($0.size, 48) } == true)
+}
+
+@Test func draggingTheTopLeftCornerInShrinksTheTextTowardItsBottomRight() throws {
+    var session = placedTextSession()
+    let frame = try #require(session.pickedFrame)
+    let before = AnnotationRenderer.textBounds("Hi", at: textPoint, size: 24)
+    let press = CGPoint(x: frame.minX, y: frame.maxY)
+    drag(&session, from: press, to: CGPoint(x: press.x + before.width / 2, y: press.y - before.height / 2))
+    let shrunk = try #require(textLayout(session.history.annotations.first))
+    #expect(isNear(shrunk.size, 12))
+    let after = AnnotationRenderer.textBounds("Hi", at: shrunk.origin, size: shrunk.size)
+    #expect(isNear(after.maxX, before.maxX) && isNear(after.minY, before.minY))
+}
+
+@Test func draggingAnEdgeScalesTheTextKeepingTheOppositeEdgesMiddle() throws {
+    var session = placedTextSession()
+    let frame = try #require(session.pickedFrame)
+    let before = AnnotationRenderer.textBounds("Hi", at: textPoint, size: 24)
+    let press = CGPoint(x: frame.maxX, y: frame.midY)
+    drag(&session, from: press, to: CGPoint(x: press.x + before.width, y: press.y + 7))
+    let grown = try #require(textLayout(session.history.annotations.first))
+    #expect(isNear(grown.size, 48))
+    let after = AnnotationRenderer.textBounds("Hi", at: grown.origin, size: grown.size)
+    #expect(isNear(after.minX, before.minX) && isNear(after.midY, before.midY))
+}
+
+@Test func resizingStopsAtTheSmallestAndLargestFontSize() throws {
+    var session = placedTextSession()
+    let frame = try #require(session.pickedFrame)
+    let press = CGPoint(x: frame.maxX, y: frame.minY)
+    drag(&session, from: press, to: CGPoint(x: press.x + 5000, y: press.y - 5000))
+    #expect(textLayout(session.history.annotations.first)?.size == Shape.textSizes.upperBound)
+
+    // Past the opposite corner.
+    let large = try #require(session.pickedFrame)
+    let corner = CGPoint(x: large.maxX, y: large.minY)
+    drag(&session, from: corner, to: CGPoint(x: large.minX - 500, y: large.maxY + 500))
+    #expect(textLayout(session.history.annotations.first)?.size == Shape.textSizes.lowerBound)
+}
+
+@Test func deleteRemovesThePickedTextAsOneStep() throws {
+    var session = placedTextSession()
+    _ = session.handle(try #require(key(51, "\u{7f}")))
+    #expect(session.history.annotations.isEmpty)
+    #expect(session.pickedAnnotation == nil)
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    _ = session.handle(.command(.redo))
+    #expect(session.history.annotations.isEmpty)
+
+    // With nothing picked, Delete removes nothing.
+    _ = session.handle(.command(.selectTool(.arrow)))
+    drag(&session, from: CGPoint(x: 1300, y: 810), to: CGPoint(x: 1350, y: 840))
+    _ = session.handle(try #require(key(51, "\u{7f}")))
+    #expect(session.history.annotations.count == 1)
+}
+
+@Test func escUnpicksTheTextBeforeLeavingScreenshotMode() throws {
+    var session = placedTextSession()
+    let first = session.handle(try #require(key(53, "\u{1b}")))
+    #expect(first == nil)
+    #expect(session.pickedAnnotation == nil)
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    #expect(selected(session) == CGRect(x: 1000, y: 800, width: 400, height: 50))
+    let second = session.handle(try #require(key(53, "\u{1b}")))
+    #expect(second == .cancel)
+}
+
+@Test func theToolbarsCloseButtonLeavesEvenWithATextPicked() {
+    var session = placedTextSession()
+    let outcome = session.handle(.command(.cancel))
+    #expect(outcome == .cancel)
+}
+
+@Test func selectionHandlesDoNotTakeAPressInsideThePickedText() throws {
+    // The Selection's top middle handle, at (1200, 850), falls inside the text's box.
+    let start = CGPoint(x: 1180, y: 848)
+    var session = placedTextSession("Hello there", at: start)
+    let frame = try #require(session.pickedFrame)
+    let press = CGPoint(x: 1200, y: 849)
+    #expect(frame.contains(press))
+    #expect(SelectionHandle.hit(press, in: frame, radius: ScreenshotSession.handleRadius) == nil)
+    drag(&session, from: press, to: CGPoint(x: 1200, y: 830))
+    #expect(selected(session) == CGRect(x: 1000, y: 800, width: 400, height: 50))
+    #expect(session.history.annotations == [text("Hello there", at: CGPoint(x: 1180, y: 829))])
+
+    // Away from the text, the Selection's handles still resize it.
+    drag(&session, from: CGPoint(x: 1400, y: 800), to: CGPoint(x: 1420, y: 790))
+    #expect(selected(session) == CGRect(x: 1000, y: 790, width: 420, height: 60))
 }

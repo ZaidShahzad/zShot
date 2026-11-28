@@ -2,8 +2,9 @@ extension Command {
     /// Maps a key press in Screenshot mode. `characters` is `charactersIgnoringModifiers`, so letters follow the keyboard layout.
     public static func from(keyCode: UInt16, characters: String?, command: Bool, shift: Bool) -> Command? {
         switch keyCode {
-        case 53: return .cancel
+        case 53: return .escape
         case 36, 76: return .finish
+        case 51, 117: return .delete
         default: break
         }
         guard let key = characters?.lowercased(), key.count == 1 else { return nil }

@@ -20,6 +20,20 @@ public enum SelectionHandle: CaseIterable, Equatable, Sendable {
 
     public var isCorner: Bool { sides.x != 0 && sides.y != 0 }
 
+    /// The handle across the rect, which stays put while this one scales a picked Annotation.
+    public var opposite: SelectionHandle {
+        switch self {
+        case .topLeft: return .bottomRight
+        case .top: return .bottom
+        case .topRight: return .bottomLeft
+        case .left: return .right
+        case .right: return .left
+        case .bottomLeft: return .topRight
+        case .bottom: return .top
+        case .bottomRight: return .topLeft
+        }
+    }
+
     public func point(in rect: CGRect) -> CGPoint {
         CGPoint(
             x: Self.pick(sides.x, rect.minX, rect.midX, rect.maxX),

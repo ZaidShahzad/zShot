@@ -4,8 +4,9 @@ import Foundation
 
 public enum AnnotationRenderer {
     private static let arrowHalfAngle = 28.0 * Double.pi / 180
-    private static let fonts: [Thickness: CTFont] = Dictionary(
-        uniqueKeysWithValues: Thickness.allCases.map { ($0, semiboldSystemFont(size: $0.fontSize)) })
+    /// The sizes every new text starts at, built once. A resized text builds its font on each draw.
+    private static let fonts: [CGFloat: CTFont] = Dictionary(
+        uniqueKeysWithValues: Thickness.allCases.map { ($0.fontSize, semiboldSystemFont(size: $0.fontSize)) })
 
     /// One line of a text, with where its baseline starts.
     private struct TextLine {
@@ -49,10 +50,10 @@ public enum AnnotationRenderer {
             context.strokeEllipse(in: rect)
         case .arrow(let from, let to):
             drawArrow(from: from, to: to, width: width, in: context)
-        case .text(let text, let origin):
+        case .text(let text, let origin, let size):
             // The text matrix is not part of the graphics state, and AppKit may leave one set.
             context.textMatrix = .identity
-            for line in layOut(text, at: origin, thickness: annotation.thickness, color: color) {
+            for line in layOut(text, at: origin, font: font(size: size), color: color) {
                 context.textPosition = line.origin
                 CTLineDraw(line.line, context)
             }
@@ -61,13 +62,12 @@ public enum AnnotationRenderer {
 
     /// A thin bar after the last character of a text being typed. Only the live canvas draws it, never the Screenshot.
     public static func drawCaret(after annotation: Annotation, in context: CGContext) {
-        guard case .text(let text, let origin) = annotation.shape,
-              let last = layOut(text, at: origin, thickness: annotation.thickness, color: annotation.swatch.cgColor).last
-        else { return }
-        let font = font(for: annotation.thickness)
+        guard case .text(let text, let origin, let size) = annotation.shape else { return }
+        let font = font(size: size)
+        guard let last = layOut(text, at: origin, font: font, color: nil).last else { return }
         let ascent = CTFontGetAscent(font)
         let descent = CTFontGetDescent(font)
-        let width = max(1.5, annotation.thickness.fontSize / 16)
+        let width = max(1.5, size / 16)
         let x = last.origin.x + CGFloat(CTLineGetTypographicBounds(last.line, nil, nil, nil)) + 1
         context.saveGState()
         context.setFillColor(annotation.swatch.cgColor)
@@ -75,15 +75,24 @@ public enum AnnotationRenderer {
         context.restoreGState()
     }
 
+    /// The box a text takes up as drawn: from its top-left corner across its widest line, down to its last line's descent.
+    public static func textBounds(_ text: String, at origin: CGPoint, size: CGFloat) -> CGRect {
+        let font = font(size: size)
+        let lines = layOut(text, at: origin, font: font, color: nil)
+        let width = lines.map { CGFloat(CTLineGetTypographicBounds($0.line, nil, nil, nil)) }.max() ?? 0
+        let bottom = (lines.last?.origin.y ?? origin.y) - CTFontGetDescent(font)
+        return CGRect(x: origin.x, y: bottom, width: width, height: origin.y - bottom)
+    }
+
     /// Lines run downward from `origin`, the text's top-left corner: the first baseline sits one ascent below it.
-    private static func layOut(_ text: String, at origin: CGPoint, thickness: Thickness, color: CGColor) -> [TextLine] {
-        let font = font(for: thickness)
+    /// Measuring needs no `color`.
+    private static func layOut(_ text: String, at origin: CGPoint, font: CTFont, color: CGColor?) -> [TextLine] {
         let ascent = CTFontGetAscent(font)
         let lineHeight = ascent + CTFontGetDescent(font) + CTFontGetLeading(font)
-        let attributes: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
-        ]
+        var attributes: [NSAttributedString.Key: Any] = [NSAttributedString.Key(kCTFontAttributeName as String): font]
+        if let color {
+            attributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = color
+        }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         return lines.enumerated().map { index, line in
             let string = NSAttributedString(string: String(line), attributes: attributes)
@@ -93,8 +102,8 @@ public enum AnnotationRenderer {
         }
     }
 
-    private static func font(for thickness: Thickness) -> CTFont {
-        fonts[thickness] ?? semiboldSystemFont(size: thickness.fontSize)
+    private static func font(size: CGFloat) -> CTFont {
+        fonts[size] ?? semiboldSystemFont(size: size)
     }
 
     private static func semiboldSystemFont(size: CGFloat) -> CTFont {

@@ -78,29 +78,68 @@ private let white = RGBA(r: 255, g: 255, b: 255, a: 255)
 @Test func drawsTextInItsColorDownwardFromItsTopLeft() throws {
     let display = DisplayImage(frame: CGRect(x: 0, y: 0, width: 200, height: 100), image: solidImage(width: 200, height: 100, r: 255, g: 255, b: 255))
     // Top-left at 10 pt from the left and 10 pt from the top.
-    let label = Annotation(shape: .text("WW", at: CGPoint(x: 10, y: 90)), swatch: .red, thickness: .thick)
+    let label = Annotation(shape: .text("WW", at: CGPoint(x: 10, y: 90), size: 36), swatch: .red, thickness: .thick)
 
     let rendered = try #require(ScreenshotRenderer.render(selection: display.frame, displays: [display], annotations: [label]))
 
-    let context = bitmap(width: rendered.image.width, height: rendered.image.height)
-    context.draw(rendered.image, in: CGRect(x: 0, y: 0, width: rendered.image.width, height: rendered.image.height))
+    // Rows count from the top: a 36 pt line runs from row 10 to about row 55.
+    let counts = redPixels(rendered.image, inColumns: 10..<120, rows: 10..<60)
+    #expect(counts.inside > 100)
+    #expect(counts.outside == 0)
+}
+
+@Test func movedTextRendersWhereItWasMoved() throws {
+    let frame = CGRect(x: 0, y: 0, width: 300, height: 100)
+    let display = DisplayImage(frame: frame, image: solidImage(width: 300, height: 100, r: 255, g: 255, b: 255))
+    let style = ToolStyle(tool: .text, swatch: .red, thickness: .thick)
+    var session = ScreenshotSession(displays: [frame], windows: [], style: style, mouse: CGPoint(x: 150, y: 50))
+    // A click on the desktop selects the display, and a click in it starts a text 10 pt from the left and the top.
+    for point in [CGPoint(x: 150, y: 50), CGPoint(x: 10, y: 90)] {
+        _ = session.handle(.mouseDown(point))
+        _ = session.handle(.mouseUp(point))
+    }
+    _ = session.handle(.typed("WW"))
+    _ = session.handle(.commitText)
+    let box = try #require(session.pickedFrame)
+    let press = CGPoint(x: box.midX.rounded(), y: box.midY.rounded())
+    let end = CGPoint(x: press.x + 160, y: press.y)
+    _ = session.handle(.mouseDown(press))
+    _ = session.handle(.mouseDragged(end))
+    _ = session.handle(.mouseUp(end))
+    // The overlay draws `annotations`; the Screenshot gets what finishing returns.
+    let outcome = session.handle(.command(.finish))
+    guard case .finish(let selection, let annotations)? = outcome else {
+        Issue.record("expected a finished Screenshot")
+        return
+    }
+    #expect(annotations == session.annotations)
+
+    let rendered = try #require(ScreenshotRenderer.render(selection: selection, displays: [display], annotations: annotations))
+
+    let counts = redPixels(rendered.image, inColumns: 170..<280, rows: 10..<60)
+    #expect(counts.inside > 100)
+    #expect(counts.outside == 0)
+}
+
+/// Counts strongly red pixels inside and outside a block of `columns` and `rows`, rows counted from the top.
+private func redPixels(_ image: CGImage, inColumns columns: Range<Int>, rows: Range<Int>) -> (inside: Int, outside: Int) {
+    let context = bitmap(width: image.width, height: image.height)
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
-    var redInside = 0
-    var redOutside = 0
-    for y in 0..<rendered.image.height {
-        for x in 0..<rendered.image.width {
-            let i = (y * rendered.image.width + x) * 4
+    var inside = 0
+    var outside = 0
+    for y in 0..<image.height {
+        for x in 0..<image.width {
+            let i = (y * image.width + x) * 4
             guard bytes[i] > 200 && bytes[i + 1] < 100 && bytes[i + 2] < 100 else { continue }
-            // Rows count from the top: a 36 pt line runs from row 10 to about row 55.
-            if x >= 10 && x < 120 && y >= 10 && y < 60 {
-                redInside += 1
+            if columns.contains(x) && rows.contains(y) {
+                inside += 1
             } else {
-                redOutside += 1
+                outside += 1
             }
         }
     }
-    #expect(redInside > 100)
-    #expect(redOutside == 0)
+    return (inside, outside)
 }
 
 @Test func liftedWindowCoversWhatIsUnderItExceptOutsideItsVisiblePart() throws {

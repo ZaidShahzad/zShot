@@ -70,6 +70,31 @@ private func isClose(_ a: CGPoint, _ b: CGPoint) -> Bool {
     #expect(history.annotations == [second])
 }
 
+@Test func replacingAndRemovingAreEachOneUndoableStep() {
+    let first = Annotation(shape: .text("a", at: origin, size: 24), swatch: .red, thickness: .medium)
+    let second = Annotation(shape: .line(from: origin, to: .zero), swatch: .green, thickness: .thin)
+    let moved = Annotation(shape: .text("a", at: CGPoint(x: 150, y: 90), size: 24), swatch: .red, thickness: .medium)
+    var history = AnnotationHistory()
+    history.add(first)
+    history.add(second)
+    history.replace(at: 0, with: moved)
+    #expect(history.annotations == [moved, second])
+    history.remove(at: 1)
+    #expect(history.annotations == [moved])
+
+    history.undo()
+    #expect(history.annotations == [moved, second])
+    history.undo()
+    #expect(history.annotations == [first, second])
+    history.redo()
+    #expect(history.annotations == [moved, second])
+
+    history.replace(at: 1, with: first)
+    let redid = history.redo()
+    #expect(redid == false)
+    #expect(history.annotations == [moved, first])
+}
+
 private func passesThrough(_ ellipse: CGRect, _ point: CGPoint) -> Bool {
     let dx = (point.x - ellipse.midX) / (ellipse.width / 2)
     let dy = (point.y - ellipse.midY) / (ellipse.height / 2)
