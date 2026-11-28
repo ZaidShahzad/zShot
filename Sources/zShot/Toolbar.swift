@@ -25,7 +25,7 @@ final class Toolbar: NSView {
 
     init() {
         super.init(frame: .zero)
-        applyBarStyle()
+        let background = GlassBackground.make()
 
         toolButtons = Tool.allCases.enumerated().map { index, tool in
             button(image: NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.rawValue), tag: index, action: #selector(toolPressed))
@@ -45,17 +45,18 @@ final class Toolbar: NSView {
         let groups: [[NSView]] = [toolButtons, pickerButtons, [copy, close]]
         let stack = NSStackView()
         stack.orientation = .horizontal
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
         for group in groups {
             for view in group {
                 stack.addArrangedSubview(view)
             }
             if let last = group.last {
-                stack.setCustomSpacing(12, after: last)
+                stack.setCustomSpacing(20, after: last)
             }
         }
         setFrameSize(stack.fittingSize)
+        GlassBackground.fit(background, in: self)
         stack.frame = bounds
         stack.autoresizingMask = [.width, .height]
         addSubview(stack)
@@ -84,24 +85,23 @@ final class Toolbar: NSView {
     }
 
     private func highlight(_ buttons: [NSButton], selected: Int?) {
-        let selectedColor = NSColor.controlAccentColor.withAlphaComponent(0.35).cgColor
         for (index, button) in buttons.enumerated() {
-            button.layer?.backgroundColor = index == selected ? selectedColor : nil
+            (button as? ToolbarButton)?.isChosen = index == selected
         }
     }
 
     private func button(image: NSImage?, tag: Int, action: Selector) -> NSButton {
-        let button = ToolbarButton(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        let side = ToolbarButton.side
+        let button = ToolbarButton(frame: NSRect(x: 0, y: 0, width: side, height: side))
         button.image = image
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
         button.imagePosition = .imageOnly
         button.isBordered = false
         button.tag = tag
         button.target = self
         button.action = action
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 5
-        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        button.widthAnchor.constraint(equalToConstant: side).isActive = true
+        button.heightAnchor.constraint(equalToConstant: side).isActive = true
         return button
     }
 
@@ -159,27 +159,27 @@ final class Toolbar: NSView {
 
     private static func swatchImage(_ swatch: Swatch) -> NSImage {
         let color = swatch.cgColor
-        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+        return NSImage(size: NSSize(width: 30, height: 30), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            let circle = rect.insetBy(dx: 1.5, dy: 1.5)
+            let circle = rect.insetBy(dx: 2, dy: 2)
             context.setFillColor(color)
             context.fillEllipse(in: circle)
-            context.setStrokeColor(NSColor.gray.cgColor)
-            context.setLineWidth(1)
+            context.setStrokeColor(NSColor.white.withAlphaComponent(0.6).cgColor)
+            context.setLineWidth(1.5)
             context.strokeEllipse(in: circle)
             return true
         }
     }
 
     private static func thicknessImage(_ thickness: Thickness) -> NSImage {
-        let width = thickness.lineWidth
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+        let width = thickness.lineWidth * 1.5
+        let image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.setStrokeColor(NSColor.black.cgColor)
             context.setLineWidth(width)
             context.setLineCap(.round)
-            context.move(to: CGPoint(x: rect.minX + 4, y: rect.midY))
-            context.addLine(to: CGPoint(x: rect.maxX - 4, y: rect.midY))
+            context.move(to: CGPoint(x: rect.minX + 6, y: rect.midY))
+            context.addLine(to: CGPoint(x: rect.maxX - 6, y: rect.midY))
             context.strokePath()
             return true
         }
@@ -192,13 +192,13 @@ final class Toolbar: NSView {
 @MainActor
 final class ChoiceStrip: NSView {
     private let stack = NSStackView()
+    private let background = GlassBackground.make()
 
     init() {
         super.init(frame: .zero)
-        applyBarStyle()
         stack.orientation = .horizontal
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
         addSubview(stack)
         isHidden = true
     }
@@ -216,25 +216,68 @@ final class ChoiceStrip: NSView {
             stack.addArrangedSubview(button)
         }
         setFrameSize(stack.fittingSize)
+        GlassBackground.fit(background, in: self)
         stack.frame = bounds
         isHidden = false
     }
 }
 
-private extension NSView {
-    /// The Toolbar's look, shared by its choices.
-    func applyBarStyle() {
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor.separatorColor.cgColor
+/// The Toolbar's capsule background, shared by its choices: Liquid Glass on macOS 26, a blurred material before.
+@MainActor
+private enum GlassBackground {
+    static func make() -> NSView {
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            return glass
+        }
+        let material = NSVisualEffectView()
+        material.material = .hudWindow
+        material.blendingMode = .withinWindow
+        material.state = .active
+        material.wantsLayer = true
+        material.layer?.masksToBounds = true
+        return material
+    }
+
+    /// Puts `background` behind everything in `view`, filling it as a capsule.
+    static func fit(_ background: NSView, in view: NSView) {
+        if background.superview !== view {
+            view.addSubview(background, positioned: .below, relativeTo: nil)
+        }
+        background.frame = view.bounds
+        background.autoresizingMask = [.width, .height]
+        let radius = view.bounds.height / 2
+        if #available(macOS 26, *), let glass = background as? NSGlassEffectView {
+            glass.cornerRadius = radius
+        } else {
+            background.layer?.cornerRadius = radius
+        }
     }
 }
 
-/// Clicks work on the first press even though zShot is never the active app.
+/// A Toolbar button, twice the usual size. The chosen one gets a soft glass-style highlight centered in its own bounds.
 private final class ToolbarButton: NSButton {
+    static let side: CGFloat = 52
+
+    var isChosen = false {
+        didSet { if isChosen != oldValue { needsDisplay = true } }
+    }
+
+    /// Clicks work on the first press even though zShot is never the active app.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isChosen {
+            let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 14, yRadius: 14)
+            NSColor.white.withAlphaComponent(0.22).setFill()
+            pill.fill()
+            NSColor.white.withAlphaComponent(0.35).setStroke()
+            pill.lineWidth = 1
+            pill.stroke()
+        }
+        super.draw(dirtyRect)
+    }
 }
 
 extension Tool {
