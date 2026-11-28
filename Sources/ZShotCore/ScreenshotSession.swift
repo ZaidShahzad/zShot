@@ -23,6 +23,12 @@ public enum Input: Equatable, Sendable {
     case mouseUp(CGPoint)
     case shiftChanged(Bool)
     case command(Command)
+    /// Appends to the text being typed. A new line is "\n".
+    case typed(String)
+    case deleteBackward
+    case commitText
+    /// Drops the text being typed, staying in Screenshot mode.
+    case discardText
 }
 
 public enum Outcome: Equatable, Sendable {
@@ -56,6 +62,15 @@ public struct ScreenshotSession: Sendable {
     public var handleArea: [CGRect] = []
     /// Set only while annotating with no draft: a press either grabs a handle or starts an Annotation.
     private var resize: Resize?
+    /// Set only while annotating with no draft: the text being typed with the text Tool. A press anywhere commits it.
+    private var typing: TextDraft?
+
+    /// Takes the current color and thickness until it is committed, so changing either restyles it live.
+    private struct TextDraft: Sendable {
+        /// The text's top-left corner.
+        let origin: CGPoint
+        var text = ""
+    }
 
     /// A handle drag. It always resizes the Selection as it was at the press, so dragging past the opposite edge flips cleanly.
     private struct Resize: Sendable {
@@ -135,8 +150,14 @@ public struct ScreenshotSession: Sendable {
         setWindows(windows)
     }
 
-    /// History plus the Annotation being drawn, as it should appear right now.
+    /// The text being typed, as it should appear right now. Nil when no text is being typed; keys then type into it.
+    public var typingAnnotation: Annotation? {
+        typing.map { Annotation(shape: .text($0.text, at: $0.origin), swatch: style.swatch, thickness: style.thickness) }
+    }
+
+    /// History plus the Annotation being drawn or typed, as it should appear right now.
     public var annotations: [Annotation] {
+        if let typingAnnotation { return history.annotations + [typingAnnotation] }
         guard case .annotating(_, let draft?) = phase else { return history.annotations }
         return history.annotations + [draft.annotation(constrained: shiftDown)]
     }
@@ -173,6 +194,16 @@ public struct ScreenshotSession: Sendable {
             shiftDown = down
         case .command(let command):
             return handle(command)
+        case .typed(let characters):
+            typing?.text += characters
+        case .deleteBackward:
+            if typing?.text.isEmpty == false {
+                _ = typing?.text.removeLast()
+            }
+        case .commitText:
+            commitTyping()
+        case .discardText:
+            typing = nil
         }
         return nil
     }
@@ -189,8 +220,13 @@ public struct ScreenshotSession: Sendable {
                 phase = .pressing(origin: point, hover: window(at: point))
             }
         case .annotating(let selection, _):
+            commitTyping()
             if let handle = grabbedHandle(at: point, on: selection, reach: Self.handleGrabReach) {
                 startResize(handle, on: selection, at: point)
+            } else if style.tool == .text {
+                if selection.contains(point) {
+                    typing = TextDraft(origin: point)
+                }
             } else {
                 phase = .annotating(selection: selection, draft: Draft(style: style, start: point))
             }
@@ -256,21 +292,27 @@ public struct ScreenshotSession: Sendable {
         case .cancel:
             return .cancel
         case .undo:
-            if !history.undo() { return .cancel }
+            // Undo first drops the text being typed. With nothing typed yet it undoes the last Annotation as usual.
+            let typedSomething = typingAnnotation.map { !$0.shape.isDegenerate } ?? false
+            typing = nil
+            if !typedSomething && !history.undo() { return .cancel }
         case .redo:
             history.redo()
         case .finish:
             guard case .annotating(let selection, let draft) = phase else { return nil }
             if let draft { commit(draft) }
+            commitTyping()
             phase = .annotating(selection: selection, draft: nil)
             return .finish(selection: selection, annotations: history.annotations)
         case .fullDisplay:
             if let display = displayUnderMouse {
+                commitTyping()
                 selectedWindow = nil
                 resize = nil
                 phase = .annotating(selection: display, draft: nil)
             }
         case .selectTool(let tool):
+            commitTyping()
             style.tool = tool
         case .selectSwatch(let swatch):
             style.swatch = swatch
@@ -296,6 +338,14 @@ public struct ScreenshotSession: Sendable {
         if !annotation.shape.isDegenerate {
             history.add(annotation)
         }
+    }
+
+    /// Adds the text being typed as one Annotation, unless it is blank, and stops typing.
+    private mutating func commitTyping() {
+        if let typingAnnotation, !typingAnnotation.shape.isDegenerate {
+            history.add(typingAnnotation)
+        }
+        typing = nil
     }
 
     private func display(at point: CGPoint) -> CGRect? {

@@ -476,3 +476,162 @@ private let usableMain = CGRect(x: 0, y: 70, width: 1440, height: 805)
     _ = session.handle(.mouseDown(CGPoint(x: 202, y: 202)))
     #expect(session.activeHandle == .bottomLeft)
 }
+
+// MARK: Text
+
+/// Annotating (1000, 800, 400, 50) with the text Tool.
+private func textSession() -> ScreenshotSession {
+    var session = annotatingSession()
+    _ = session.handle(.command(.selectTool(.text)))
+    return session
+}
+
+private func click(_ session: inout ScreenshotSession, at point: CGPoint) {
+    drag(&session, from: point, to: point)
+}
+
+/// Sends a key press the way the overlay does while a text is being typed.
+private func press(_ session: inout ScreenshotSession, _ keyCode: UInt16, _ typed: String, command: Bool = false, shift: Bool = false) -> Outcome? {
+    guard let input = Input.whileTyping(keyCode: keyCode, typed: typed, characters: typed.lowercased(), command: command, shift: shift) else {
+        return nil
+    }
+    return session.handle(input)
+}
+
+private func text(_ string: String, at point: CGPoint, swatch: Swatch = .red, thickness: Thickness = .medium) -> Annotation {
+    Annotation(shape: .text(string, at: point), swatch: swatch, thickness: thickness)
+}
+
+private let textPoint = CGPoint(x: 1100, y: 840)
+
+@Test func textSizesFollowThickness() {
+    #expect(Thickness.thin.fontSize == 16)
+    #expect(Thickness.medium.fontSize == 24)
+    #expect(Thickness.thick.fontSize == 36)
+}
+
+@Test func typingThenReturnCommitsOneTextAnnotation() {
+    var session = textSession()
+    _ = session.handle(.command(.selectSwatch(.blue)))
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("Hi"))
+    #expect(session.history.annotations.isEmpty)
+    #expect(session.annotations == [text("Hi", at: textPoint, swatch: .blue)])
+    _ = press(&session, 36, "\r")
+    #expect(session.history.annotations == [text("Hi", at: textPoint, swatch: .blue)])
+    #expect(session.typingAnnotation == nil)
+}
+
+@Test func escDropsTheTextAndStaysInScreenshotMode() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("oops"))
+    let outcome = press(&session, 53, "\u{1b}")
+    #expect(outcome == nil)
+    #expect(session.typingAnnotation == nil)
+    #expect(session.history.annotations.isEmpty)
+    #expect(selected(session) == CGRect(x: 1000, y: 800, width: 400, height: 50))
+}
+
+@Test func shiftReturnStartsANewLine() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = press(&session, 0, "a")
+    _ = press(&session, 36, "\r", shift: true)
+    _ = press(&session, 11, "b")
+    _ = press(&session, 36, "\r")
+    #expect(session.history.annotations == [text("a\nb", at: textPoint)])
+}
+
+@Test func deleteRemovesTheLastCharacter() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("abc"))
+    _ = press(&session, 51, "\u{7f}")
+    #expect(session.typingAnnotation == text("ab", at: textPoint))
+    _ = session.handle(.deleteBackward)
+    _ = session.handle(.deleteBackward)
+    _ = session.handle(.deleteBackward)
+    #expect(session.typingAnnotation == text("", at: textPoint))
+}
+
+@Test func clickingElsewhereCommitsAndStartsANewText() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("one"))
+    let second = CGPoint(x: 1300, y: 830)
+    click(&session, at: second)
+    _ = session.handle(.typed("two"))
+    #expect(session.history.annotations == [text("one", at: textPoint)])
+    #expect(session.typingAnnotation == text("two", at: second))
+
+    // Outside the Selection a press only commits.
+    click(&session, at: CGPoint(x: 500, y: 500))
+    #expect(session.history.annotations == [text("one", at: textPoint), text("two", at: second)])
+    #expect(session.typingAnnotation == nil)
+}
+
+@Test func finishingWhileTypingIncludesTheText() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("done"))
+    let outcome = press(&session, 8, "c", command: true)
+    #expect(outcome == .finish(selection: CGRect(x: 1000, y: 800, width: 400, height: 50), annotations: [text("done", at: textPoint)]))
+}
+
+@Test func lettersWhileTypingDoNotSwitchToolsOrTakeTheDisplay() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    for (keyCode, letter) in [(UInt16(0), "a"), (3, "f"), (15, "r"), (31, "o")] {
+        _ = press(&session, keyCode, letter)
+    }
+    #expect(session.style.tool == .text)
+    #expect(selected(session) == CGRect(x: 1000, y: 800, width: 400, height: 50))
+    #expect(session.typingAnnotation == text("afro", at: textPoint))
+}
+
+@Test func switchingToolCommitsTheText() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("note"))
+    _ = session.handle(.command(.selectTool(.arrow)))
+    #expect(session.history.annotations == [text("note", at: textPoint)])
+    #expect(session.typingAnnotation == nil)
+}
+
+@Test func blankTextIsNeverCommitted() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = press(&session, 36, "\r")
+    click(&session, at: textPoint)
+    _ = session.handle(.typed(" \n "))
+    click(&session, at: CGPoint(x: 1300, y: 830))
+    _ = session.handle(.command(.selectTool(.pen)))
+    #expect(session.history.annotations.isEmpty)
+}
+
+@Test func undoRemovesTheWholeText() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("hello"))
+    _ = press(&session, 36, "\r")
+    let undo = press(&session, 6, "z", command: true)
+    #expect(undo == nil)
+    #expect(session.history.annotations.isEmpty)
+    let redo = press(&session, 6, "Z", command: true, shift: true)
+    #expect(redo == nil)
+    #expect(session.history.annotations == [text("hello", at: textPoint)])
+}
+
+@Test func undoWhileTypingDropsOnlyTheTextBeingTyped() {
+    var session = textSession()
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("kept"))
+    _ = session.handle(.commitText)
+    click(&session, at: CGPoint(x: 1300, y: 830))
+    _ = session.handle(.typed("dropped"))
+    let undo = session.handle(.command(.undo))
+    #expect(undo == nil)
+    #expect(session.typingAnnotation == nil)
+    #expect(session.history.annotations == [text("kept", at: textPoint)])
+}

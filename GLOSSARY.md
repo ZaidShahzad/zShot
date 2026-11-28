@@ -27,7 +27,7 @@ One mark drawn on a **Selection** with a **Tool**, such as a single arrow or one
 _Avoid_: Drawing, shape, markup, layer
 
 **Tool**:
-A kind of **Annotation** the user can draw: arrow, line, pen, rectangle, or circle.
+A kind of **Annotation** the user can draw: arrow, line, pen, rectangle, circle, or text.
 _Avoid_: Brush, mode
 
 ## After capturing

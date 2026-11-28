@@ -25,6 +25,8 @@ final class OverlayPanel: NSPanel {
     /// The handle being dragged, as last rendered.
     private var draggedHandle: SelectionHandle?
     private var isDrawing = false
+    /// A text is being typed, so keys type into it instead of picking Tools.
+    private var isTyping = false
 
     init(screen: NSScreen) {
         displayScreen = screen
@@ -143,6 +145,7 @@ final class OverlayPanel: NSPanel {
         renderedHandles = handleRect
         draggedHandle = session.activeHandle
         isDrawing = session.isDrawing
+        isTyping = session.typingAnnotation != nil
         // A new Selection or Tool changes the pointer without the mouse moving.
         let pointerChanged = selection != nil && (renderedSelection == nil || session.style.tool != renderedTool)
         renderedSelection = selection
@@ -152,7 +155,9 @@ final class OverlayPanel: NSPanel {
             let frame = local(selection).intersection(backdrop.bounds)
             canvas.isHidden = frame.isNull
             if !frame.isNull {
-                canvas.show(session.annotations, frame: frame, globalOrigin: CGPoint(x: frame.minX + origin.x, y: frame.minY + origin.y))
+                canvas.show(
+                    session.annotations, caret: session.typingAnnotation, frame: frame,
+                    globalOrigin: CGPoint(x: frame.minX + origin.x, y: frame.minY + origin.y))
             }
         } else {
             canvas.isHidden = true
@@ -293,16 +298,28 @@ final class OverlayPanel: NSPanel {
         handleKey(event)
     }
 
+    /// Typed text comes straight from `characters`, without an input method, so dead keys and IME composition are not supported.
     private func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags
-        guard let command = Command.from(
-            keyCode: event.keyCode,
-            characters: event.charactersIgnoringModifiers,
-            command: flags.contains(.command),
-            shift: flags.contains(.shift))
-        else { return false }
+        let input: Input?
+        if isTyping {
+            input = Input.whileTyping(
+                keyCode: event.keyCode,
+                typed: event.characters,
+                characters: event.charactersIgnoringModifiers,
+                command: flags.contains(.command),
+                shift: flags.contains(.shift))
+        } else {
+            input = Command.from(
+                keyCode: event.keyCode,
+                characters: event.charactersIgnoringModifiers,
+                command: flags.contains(.command),
+                shift: flags.contains(.shift)
+            ).map { Input.command($0) }
+        }
+        guard let input else { return false }
         toolStrip.closeChoices()
-        onInput?(.command(command))
+        onInput?(input)
         return true
     }
 
@@ -626,19 +643,22 @@ private final class ChromeView: NSView {
 /// Draws Annotations, sized to the part of the Selection on this display so it clips them for free.
 private final class CanvasView: NSView {
     private var annotations: [Annotation] = []
+    /// The text being typed, which gets a caret.
+    private var caret: Annotation?
     private var globalOrigin: CGPoint = .zero
 
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ annotations: [Annotation], frame: CGRect, globalOrigin: CGPoint) {
+    func show(_ annotations: [Annotation], caret: Annotation?, frame: CGRect, globalOrigin: CGPoint) {
         isHidden = false
         if self.frame != frame {
             self.frame = frame
             needsDisplay = true
         }
-        if self.annotations != annotations || self.globalOrigin != globalOrigin {
+        if self.annotations != annotations || self.caret != caret || self.globalOrigin != globalOrigin {
             self.annotations = annotations
+            self.caret = caret
             self.globalOrigin = globalOrigin
             needsDisplay = true
         }
@@ -648,6 +668,9 @@ private final class CanvasView: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.translateBy(x: -globalOrigin.x, y: -globalOrigin.y)
         AnnotationRenderer.draw(annotations, in: context)
+        if let caret {
+            AnnotationRenderer.drawCaret(after: caret, in: context)
+        }
     }
 }
 

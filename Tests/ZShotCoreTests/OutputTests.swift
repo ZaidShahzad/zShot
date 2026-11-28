@@ -75,6 +75,34 @@ private let white = RGBA(r: 255, g: 255, b: 255, a: 255)
     #expect(pixel(rendered.image, x: 50, y: 10) == white)
 }
 
+@Test func drawsTextInItsColorDownwardFromItsTopLeft() throws {
+    let display = DisplayImage(frame: CGRect(x: 0, y: 0, width: 200, height: 100), image: solidImage(width: 200, height: 100, r: 255, g: 255, b: 255))
+    // Top-left at 10 pt from the left and 10 pt from the top.
+    let label = Annotation(shape: .text("WW", at: CGPoint(x: 10, y: 90)), swatch: .red, thickness: .thick)
+
+    let rendered = try #require(ScreenshotRenderer.render(selection: display.frame, displays: [display], annotations: [label]))
+
+    let context = bitmap(width: rendered.image.width, height: rendered.image.height)
+    context.draw(rendered.image, in: CGRect(x: 0, y: 0, width: rendered.image.width, height: rendered.image.height))
+    let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+    var redInside = 0
+    var redOutside = 0
+    for y in 0..<rendered.image.height {
+        for x in 0..<rendered.image.width {
+            let i = (y * rendered.image.width + x) * 4
+            guard bytes[i] > 200 && bytes[i + 1] < 100 && bytes[i + 2] < 100 else { continue }
+            // Rows count from the top: a 36 pt line runs from row 10 to about row 55.
+            if x >= 10 && x < 120 && y >= 10 && y < 60 {
+                redInside += 1
+            } else {
+                redOutside += 1
+            }
+        }
+    }
+    #expect(redInside > 100)
+    #expect(redOutside == 0)
+}
+
 @Test func liftedWindowCoversWhatIsUnderItExceptOutsideItsVisiblePart() throws {
     let display = DisplayImage(frame: CGRect(x: 0, y: 0, width: 100, height: 100), image: solidImage(width: 200, height: 200, r: 255, g: 0, b: 0))
     let window = DisplayImage(frame: CGRect(x: 20, y: 20, width: 50, height: 50), image: solidImage(width: 100, height: 100, r: 0, g: 0, b: 255))

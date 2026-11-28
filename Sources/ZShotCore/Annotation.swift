@@ -1,7 +1,7 @@
 import CoreGraphics
 
 public enum Tool: String, CaseIterable, Sendable {
-    case arrow, line, pen, rectangle, circle
+    case arrow, line, pen, rectangle, circle, text
 }
 
 public enum Swatch: String, CaseIterable, Sendable {
@@ -34,6 +34,15 @@ public enum Thickness: String, CaseIterable, Sendable {
         case .thick: return 8
         }
     }
+
+    /// The text Tool's font size in points.
+    public var fontSize: CGFloat {
+        switch self {
+        case .thin: return 16
+        case .medium: return 24
+        case .thick: return 36
+        }
+    }
 }
 
 public struct ToolStyle: Equatable, Sendable {
@@ -54,8 +63,10 @@ public enum Shape: Equatable, Sendable {
     case pen([CGPoint])
     case rectangle(CGRect)
     case ellipse(CGRect)
+    /// Lines split at "\n" and laid out downward from `at`, the text's top-left corner. Its font size comes from the Thickness.
+    case text(String, at: CGPoint)
 
-    /// Pen strokes need every point, so for `.pen` this only covers the first segment.
+    /// Pen strokes need every point, so for `.pen` this only covers the first segment. Text is typed, not dragged, so it starts empty.
     public static func make(tool: Tool, start: CGPoint, end: CGPoint, constrained: Bool) -> Shape {
         switch tool {
         case .arrow:
@@ -72,6 +83,8 @@ public enum Shape: Equatable, Sendable {
             let box = Geometry.rect(from: start, to: constrained ? Geometry.squared(from: start, to: end) : end)
             let grow = (CGFloat(2).squareRoot() - 1) / 2
             return .ellipse(box.insetBy(dx: -box.width * grow, dy: -box.height * grow))
+        case .text:
+            return .text("", at: start)
         }
     }
 
@@ -83,6 +96,8 @@ public enum Shape: Equatable, Sendable {
             return points.count < 2
         case .rectangle(let rect), .ellipse(let rect):
             return rect.width == 0 || rect.height == 0
+        case .text(let text, _):
+            return text.allSatisfy(\.isWhitespace)
         }
     }
 }

@@ -14,6 +14,7 @@ import ZShotCore
     #expect(Command.from(keyCode: 35, characters: "p", command: false, shift: false) == .selectTool(.pen))
     #expect(Command.from(keyCode: 15, characters: "r", command: false, shift: false) == .selectTool(.rectangle))
     #expect(Command.from(keyCode: 31, characters: "o", command: false, shift: false) == .selectTool(.circle))
+    #expect(Command.from(keyCode: 17, characters: "t", command: false, shift: false) == .selectTool(.text))
 }
 
 @Test func keyMappingFollowsLayoutCharactersNotKeyCodes() {
@@ -27,4 +28,37 @@ import ZShotCore
     #expect(Command.from(keyCode: 7, characters: "x", command: false, shift: false) == nil)
     #expect(Command.from(keyCode: 8, characters: "c", command: false, shift: false) == nil)
     #expect(Command.from(keyCode: 122, characters: nil, command: false, shift: false) == nil)
+}
+
+private func typingKey(_ keyCode: UInt16, _ typed: String?, command: Bool = false, shift: Bool = false) -> Input? {
+    Input.whileTyping(keyCode: keyCode, typed: typed, characters: typed?.lowercased(), command: command, shift: shift)
+}
+
+@Test func whileTypingLettersTypeInsteadOfPickingTools() {
+    #expect(typingKey(0, "a") == .typed("a"))
+    #expect(typingKey(3, "f") == .typed("f"))
+    #expect(typingKey(17, "T", shift: true) == .typed("T"))
+    #expect(typingKey(49, " ") == .typed(" "))
+    #expect(typingKey(0, "\u{e5}") == .typed("\u{e5}"))
+}
+
+@Test func whileTypingEditingKeys() {
+    #expect(typingKey(53, "\u{1b}") == .discardText)
+    #expect(typingKey(36, "\r") == .commitText)
+    #expect(typingKey(36, "\r", shift: true) == .typed("\n"))
+    #expect(typingKey(51, "\u{7f}") == .deleteBackward)
+    #expect(typingKey(76, "\u{3}") == .command(.finish))
+}
+
+@Test func whileTypingCommandShortcutsStillWork() {
+    #expect(typingKey(8, "c", command: true) == .command(.finish))
+    #expect(typingKey(6, "z", command: true) == .command(.undo))
+    #expect(typingKey(6, "Z", command: true, shift: true) == .command(.redo))
+    #expect(typingKey(0, "a", command: true) == nil)
+}
+
+@Test func whileTypingArrowAndControlKeysTypeNothing() {
+    #expect(typingKey(123, "\u{F702}") == nil)
+    #expect(typingKey(48, "\t") == nil)
+    #expect(typingKey(122, nil) == nil)
 }

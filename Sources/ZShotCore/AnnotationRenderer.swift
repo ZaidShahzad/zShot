@@ -1,8 +1,17 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
 public enum AnnotationRenderer {
     private static let arrowHalfAngle = 28.0 * Double.pi / 180
+    private static let fonts: [Thickness: CTFont] = Dictionary(
+        uniqueKeysWithValues: Thickness.allCases.map { ($0, semiboldSystemFont(size: $0.fontSize)) })
+
+    /// One line of a text, with where its baseline starts.
+    private struct TextLine {
+        let line: CTLine
+        let origin: CGPoint
+    }
 
     /// Draws in the context's current user space, which callers set up as global points.
     public static func draw(_ annotations: [Annotation], in context: CGContext) {
@@ -40,7 +49,60 @@ public enum AnnotationRenderer {
             context.strokeEllipse(in: rect)
         case .arrow(let from, let to):
             drawArrow(from: from, to: to, width: width, in: context)
+        case .text(let text, let origin):
+            // The text matrix is not part of the graphics state, and AppKit may leave one set.
+            context.textMatrix = .identity
+            for line in layOut(text, at: origin, thickness: annotation.thickness, color: color) {
+                context.textPosition = line.origin
+                CTLineDraw(line.line, context)
+            }
         }
+    }
+
+    /// A thin bar after the last character of a text being typed. Only the live canvas draws it, never the Screenshot.
+    public static func drawCaret(after annotation: Annotation, in context: CGContext) {
+        guard case .text(let text, let origin) = annotation.shape,
+              let last = layOut(text, at: origin, thickness: annotation.thickness, color: annotation.swatch.cgColor).last
+        else { return }
+        let font = font(for: annotation.thickness)
+        let ascent = CTFontGetAscent(font)
+        let descent = CTFontGetDescent(font)
+        let width = max(1.5, annotation.thickness.fontSize / 16)
+        let x = last.origin.x + CGFloat(CTLineGetTypographicBounds(last.line, nil, nil, nil)) + 1
+        context.saveGState()
+        context.setFillColor(annotation.swatch.cgColor)
+        context.fill(CGRect(x: x, y: last.origin.y - descent, width: width, height: ascent + descent))
+        context.restoreGState()
+    }
+
+    /// Lines run downward from `origin`, the text's top-left corner: the first baseline sits one ascent below it.
+    private static func layOut(_ text: String, at origin: CGPoint, thickness: Thickness, color: CGColor) -> [TextLine] {
+        let font = font(for: thickness)
+        let ascent = CTFontGetAscent(font)
+        let lineHeight = ascent + CTFontGetDescent(font) + CTFontGetLeading(font)
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+        ]
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.enumerated().map { index, line in
+            let string = NSAttributedString(string: String(line), attributes: attributes)
+            return TextLine(
+                line: CTLineCreateWithAttributedString(string as CFAttributedString),
+                origin: CGPoint(x: origin.x, y: origin.y - ascent - CGFloat(index) * lineHeight))
+        }
+    }
+
+    private static func font(for thickness: Thickness) -> CTFont {
+        fonts[thickness] ?? semiboldSystemFont(size: thickness.fontSize)
+    }
+
+    private static func semiboldSystemFont(size: CGFloat) -> CTFont {
+        let system = CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        let traits: [String: Any] = [kCTFontWeightTrait as String: 0.3]
+        let attributes: [String: Any] = [kCTFontTraitsAttribute as String: traits]
+        let descriptor = CTFontDescriptorCreateCopyWithAttributes(CTFontCopyFontDescriptor(system), attributes as CFDictionary)
+        return CTFontCreateWithFontDescriptor(descriptor, size, nil)
     }
 
     private static func drawArrow(from: CGPoint, to: CGPoint, width: CGFloat, in context: CGContext) {

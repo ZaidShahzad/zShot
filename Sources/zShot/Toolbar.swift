@@ -316,6 +316,7 @@ extension Tool {
         case .pen: return "scribble"
         case .rectangle: return "rectangle"
         case .circle: return "circle"
+        case .text: return "textformat"
         }
     }
 }
