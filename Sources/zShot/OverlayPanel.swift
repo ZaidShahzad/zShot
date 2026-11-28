@@ -22,6 +22,7 @@ final class OverlayPanel: NSPanel {
     /// The Selection and Tool as last rendered, so the pointer over the Selection shows what a press will draw.
     private var renderedSelection: CGRect?
     private var renderedTool = Tool.arrow
+    private var renderedSwatch = Swatch.red
     /// The handle being dragged, as last rendered.
     private var draggedHandle: SelectionHandle?
     private var isDrawing = false
@@ -147,9 +148,11 @@ final class OverlayPanel: NSPanel {
         isDrawing = session.isDrawing
         isTyping = session.typingAnnotation != nil
         // A new Selection or Tool changes the pointer without the mouse moving.
-        let pointerChanged = selection != nil && (renderedSelection == nil || session.style.tool != renderedTool)
+        let pointerChanged = selection != nil
+            && (renderedSelection == nil || session.style.tool != renderedTool || session.style.swatch != renderedSwatch)
         renderedSelection = selection
         renderedTool = session.style.tool
+        renderedSwatch = session.style.swatch
 
         if let selection {
             let frame = local(selection).intersection(backdrop.bounds)
@@ -237,7 +240,7 @@ final class OverlayPanel: NSPanel {
                 if let draggedHandle {
                     ResizeCursor.cursor(for: draggedHandle).set()
                 } else if isDrawing {
-                    ToolCursor.cursor(for: renderedTool).set()
+                    ToolCursor.cursor(for: renderedTool, in: renderedSwatch).set()
                 }
                 onInput?(.mouseDragged(globalPoint(event)))
             }
@@ -273,7 +276,7 @@ final class OverlayPanel: NSPanel {
     private func updatePointer(at point: CGPoint) {
         // While a mark is being drawn the pointer stays the tool, wherever it passes.
         if isDrawing {
-            ToolCursor.cursor(for: renderedTool).set()
+            ToolCursor.cursor(for: renderedTool, in: renderedSwatch).set()
         } else if isOverToolbar(convertPoint(fromScreen: point)) {
             NSCursor.arrow.set()
         } else if let rect = renderedHandles,
@@ -282,7 +285,7 @@ final class OverlayPanel: NSPanel {
                       radius: renderedSelection == nil ? ScreenshotSession.handleRadius : ScreenshotSession.handleGrabReach) {
             ResizeCursor.cursor(for: handle).set()
         } else if let selection = renderedSelection, selection.contains(point) {
-            ToolCursor.cursor(for: renderedTool).set()
+            ToolCursor.cursor(for: renderedTool, in: renderedSwatch).set()
         } else {
             ScreenshotCursor.shared.set()
         }
@@ -818,40 +821,52 @@ enum ScreenshotCursor {
     }
 }
 
-/// The pointer over the Selection: the standard arrow, tip as the hot spot, with the selected Tool's symbol small and gray
-/// at its top right. Built once per Tool, on first use.
+/// The pointer over the Selection: the standard arrow, tip as the hot spot, with the selected Tool's symbol small, in the
+/// current color, level with the tip on its right. Built once per Tool and color, on first use.
 @MainActor
 enum ToolCursor {
-    private static let cursors: [Tool: NSCursor] = Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0, make($0)) })
+    private static var cursors: [String: NSCursor] = [:]
 
-    static func cursor(for tool: Tool) -> NSCursor {
-        cursors[tool] ?? ScreenshotCursor.shared
+    static func cursor(for tool: Tool, in swatch: Swatch) -> NSCursor {
+        let key = "\(tool.rawValue).\(swatch.rawValue)"
+        if let cursor = cursors[key] { return cursor }
+        let cursor = make(tool, swatch)
+        cursors[key] = cursor
+        return cursor
     }
 
-    private static func make(_ tool: Tool) -> NSCursor {
+    private static func make(_ tool: Tool, _ swatch: Swatch) -> NSCursor {
         let arrow = NSCursor.arrow
         let arrowSize = arrow.image.size
         let badge: CGFloat = 12
         // The arrow image has padding around the visible arrow, so the badge is placed from the tip, not the image's edge:
-        // just right of the tip and a little below it, close without touching the arrow.
+        // just right of the tip and level with it, close without touching the arrow.
         let tip = arrow.hotSpot
-        let badgeCenter = CGPoint(x: tip.x + 15, y: arrowSize.height - tip.y - 5)
-        let size = CGSize(width: max(arrowSize.width, badgeCenter.x + badge / 2 + 1), height: arrowSize.height)
+        // Room above the arrow image when the badge reaches past its top, so the tip stays the hot spot.
+        let headroom = max(0, badge / 2 + 1 - tip.y)
+        let size = CGSize(width: max(arrowSize.width, tip.x + 15 + badge / 2 + 1), height: arrowSize.height + headroom)
+        let badgeCenter = CGPoint(x: tip.x + 15, y: arrowSize.height - tip.y)
+        let color = NSColor(cgColor: swatch.cgColor) ?? .systemRed
         let image = NSImage(size: size, flipped: false) { _ in
-            arrow.image.draw(in: CGRect(x: 0, y: size.height - arrowSize.height, width: arrowSize.width, height: arrowSize.height))
-            let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor.systemGray]))
+            arrow.image.draw(in: CGRect(x: 0, y: 0, width: arrowSize.width, height: arrowSize.height))
+            let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
             if let symbol = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(configuration) {
+                // A thin dark edge keeps light colors like white or yellow readable on any background.
+                let edge = NSShadow()
+                edge.shadowColor = NSColor.black.withAlphaComponent(0.8)
+                edge.shadowBlurRadius = 1.5
+                edge.shadowOffset = .zero
+                edge.set()
                 let symbolSize = symbol.size
-                let box = CGRect(x: badgeCenter.x - badge / 2, y: badgeCenter.y - badge / 2, width: badge, height: badge)
                 symbol.draw(in: CGRect(
-                    x: box.midX - symbolSize.width / 2, y: box.midY - symbolSize.height / 2,
+                    x: badgeCenter.x - symbolSize.width / 2, y: badgeCenter.y - symbolSize.height / 2,
                     width: symbolSize.width, height: symbolSize.height))
             }
             return true
         }
-        return NSCursor(image: image, hotSpot: arrow.hotSpot)
+        return NSCursor(image: image, hotSpot: NSPoint(x: tip.x, y: tip.y + headroom))
     }
 }
 
