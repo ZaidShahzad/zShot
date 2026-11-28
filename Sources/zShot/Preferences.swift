@@ -11,7 +11,6 @@ final class Preferences: ObservableObject {
         static let saveToFile = "saveToFile"
         static let copyToClipboard = "copyToClipboard"
         static let tool = "tool"
-        static let thickness = "thickness"
         static let didRegisterLoginItem = "didRegisterLoginItem"
     }
 
@@ -40,7 +39,6 @@ final class Preferences: ObservableObject {
     var toolStyle: ToolStyle {
         didSet {
             defaults.set(toolStyle.tool.rawValue, forKey: Key.tool)
-            defaults.set(toolStyle.thickness.rawValue, forKey: Key.thickness)
         }
     }
 
@@ -76,8 +74,8 @@ final class Preferences: ObservableObject {
         let fallback = ToolStyle()
         toolStyle = ToolStyle(
             tool: defaults.string(forKey: Key.tool).flatMap(Tool.init(rawValue:)) ?? fallback.tool,
-            // Every Screenshot starts in red; only the tool and thickness carry over.
+            // Every Screenshot starts in red at medium thickness; only the tool carries over.
             swatch: fallback.swatch,
-            thickness: defaults.string(forKey: Key.thickness).flatMap(Thickness.init(rawValue:)) ?? fallback.thickness)
+            thickness: fallback.thickness)
     }
 }
