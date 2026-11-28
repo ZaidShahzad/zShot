@@ -261,7 +261,12 @@ private final class ToolbarButton: NSButton {
     static let side: CGFloat = 42
 
     var isChosen = false {
-        didSet { if isChosen != oldValue { needsDisplay = true } }
+        didSet {
+            guard isChosen != oldValue else { return }
+            // A dark icon on the green reads clearly; white on green washed out.
+            contentTintColor = isChosen ? NSColor.black.withAlphaComponent(0.85) : nil
+            needsDisplay = true
+        }
     }
 
     /// Clicks work on the first press even though zShot is never the active app.
@@ -270,11 +275,8 @@ private final class ToolbarButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         if isChosen {
             let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 9, yRadius: 9)
-            OverlayStyle.handle.withAlphaComponent(0.85).setFill()
+            OverlayStyle.handle.setFill()
             pill.fill()
-            NSColor.white.withAlphaComponent(0.3).setStroke()
-            pill.lineWidth = 1
-            pill.stroke()
         }
         super.draw(dirtyRect)
     }
