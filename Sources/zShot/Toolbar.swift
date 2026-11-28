@@ -1,4 +1,5 @@
-import AppKit
+        for dx in [-step, 0, step] {
+            for dy in [-step, 0, step] where dx != 0 || dy != 0 {import AppKit
 import ZShotCore
 
 /// Tool picker, color and thickness buttons, Copy, and Close, shown next to the Selection.
@@ -282,21 +283,25 @@ private final class ToolbarButton: NSButton {
         super.draw(dirtyRect)
     }
 
-    /// A crisp 1 pt white outline under the dark icon: the icon in white, stamped one point out in eight directions.
+    /// A crisp half-point white outline under the dark icon: the icon in white, stamped one pixel out in eight directions.
+    /// On a 1x display a pixel is a whole point, so the ring is drawn at half strength to read as half as thick.
     /// The button then draws the dark icon on top.
     private func drawWhiteOutline() {
         guard let base = image else { return }
         let icon = symbolConfiguration.flatMap { base.withSymbolConfiguration($0) } ?? base
         let size = icon.size
+        let scale = window?.backingScaleFactor ?? 2
+        let step = 1 / scale
+        let ringColor = NSColor.white.withAlphaComponent(scale >= 2 ? 1 : 0.5)
         let white = NSImage(size: size, flipped: false) { rect in
             icon.draw(in: rect)
-            NSColor.white.set()
+            ringColor.set()
             rect.fill(using: .sourceAtop)
             return true
         }
         let origin = CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
-        for dx in [-1, 0, 1] as [CGFloat] {
-            for dy in [-1, 0, 1] as [CGFloat] where dx != 0 || dy != 0 {
+        for dx in [-step, 0, step] {
+            for dy in [-step, 0, step] where dx != 0 || dy != 0 {
                 white.draw(in: CGRect(x: origin.x + dx, y: origin.y + dy, width: size.width, height: size.height))
             }
         }
