@@ -277,33 +277,8 @@ private final class ToolbarButton: NSButton {
             let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 9, yRadius: 9)
             OverlayStyle.handle.setFill()
             pill.fill()
-            drawWhiteOutline()
         }
         super.draw(dirtyRect)
-    }
-
-    /// A faint, crisp white outline under the dark icon: the icon in white, stamped one pixel out in eight directions.
-    /// A pixel can't get thinner, so the ring is lightened instead: three quarters strength on Retina, three eighths on 1x.
-    /// The button then draws the dark icon on top.
-    private func drawWhiteOutline() {
-        guard let base = image else { return }
-        let icon = symbolConfiguration.flatMap { base.withSymbolConfiguration($0) } ?? base
-        let size = icon.size
-        let scale = window?.backingScaleFactor ?? 2
-        let step = 1 / scale
-        let ringColor = NSColor.white.withAlphaComponent(scale >= 2 ? 0.75 : 0.375)
-        let white = NSImage(size: size, flipped: false) { rect in
-            icon.draw(in: rect)
-            ringColor.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        let origin = CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
-        for dx in [-step, 0, step] {
-            for dy in [-step, 0, step] where dx != 0 || dy != 0 {
-                white.draw(in: CGRect(x: origin.x + dx, y: origin.y + dy, width: size.width, height: size.height))
-            }
-        }
     }
 }
 
