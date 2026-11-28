@@ -1,5 +1,4 @@
-        for dx in [-step, 0, step] {
-            for dy in [-step, 0, step] where dx != 0 || dy != 0 {import AppKit
+import AppKit
 import ZShotCore
 
 /// Tool picker, color and thickness buttons, Copy, and Close, shown next to the Selection.
