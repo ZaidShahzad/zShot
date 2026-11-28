@@ -136,7 +136,7 @@ final class OverlayPanel: NSPanel {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        chrome.update(hole: hole)
+        chrome.update(hole: hole, outline: handleRect.map(local))
         handles.update(rect: handleRect.map(local))
         CATransaction.commit()
         renderedHandles = handleRect
@@ -409,6 +409,7 @@ private final class ChromeView: NSView {
     private let windowShadow = CAShapeLayer()
     private let shadowMask = CAShapeLayer()
     private var hole: Hole?
+    private var outlineRect: CGRect?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -469,10 +470,13 @@ private final class ChromeView: NSView {
         }
     }
 
-    func update(hole newHole: Hole?) {
-        guard newHole != hole else { return }
+    /// `outline` is the rect the handles sit on, in this view's coordinates. The dotted line follows it, so where an edge hides
+    /// behind the Dock or menu bar or runs off the display, the line closes just inside and the handles sit on it.
+    func update(hole newHole: Hole?, outline newOutline: CGRect?) {
+        guard newHole != hole || newOutline != outlineRect else { return }
         let previous = hole
         hole = newHole
+        outlineRect = newOutline
 
         let dimPath = CGMutablePath()
         dimPath.addRect(bounds)
@@ -490,7 +494,8 @@ private final class ChromeView: NSView {
             shadowPath = outline
             // Only the display the window is on draws its outline, so its edge never shows on a neighboring display.
             if !rect.intersection(bounds).isEmpty {
-                borderPath = Self.roundedRect(rect.insetBy(dx: width / 2, dy: width / 2), radius: Self.windowCornerRadius - width / 2)
+                let line = newOutline ?? rect
+                borderPath = Self.roundedRect(line.insetBy(dx: width / 2, dy: width / 2), radius: Self.windowCornerRadius - width / 2)
             }
             border.strokeColor = OverlayStyle.accent.cgColor
             border.lineWidth = width
@@ -509,7 +514,7 @@ private final class ChromeView: NSView {
         case .area(let rect):
             let width: CGFloat = 1
             area = rect
-            borderPath = CGPath(rect: rect.insetBy(dx: width / 2, dy: width / 2), transform: nil)
+            borderPath = CGPath(rect: (newOutline ?? rect).insetBy(dx: width / 2, dy: width / 2), transform: nil)
             border.strokeColor = OverlayStyle.accent.cgColor
             border.lineWidth = width
             border.lineDashPattern = [3, 3]
