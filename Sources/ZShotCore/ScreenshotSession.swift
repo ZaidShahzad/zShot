@@ -36,6 +36,8 @@ public struct ScreenshotSession: Sendable {
     /// How close to a resize handle's center a press grabs it.
     public static let handleRadius: CGFloat = 8
     /// How far a handle's center must sit from the usable area's edge for the whole handle to show.
+    /// Once there is a Selection, a press only grabs a handle this close to its center; anything farther starts a mark.
+    public static let handleGrabReach: CGFloat = 6
     public static let handleClearance: CGFloat = 6
     /// The same, next to the Dock or menu bar.
     public static let barClearance: CGFloat = 14
@@ -72,6 +74,12 @@ public struct ScreenshotSession: Sendable {
 
     /// The rect whose handles show and can be grabbed: the Selection, or before there is one,
     /// the hovered window or the display under the pointer.
+    /// A mark is being drawn right now.
+    public var isDrawing: Bool {
+        if case .annotating(_, .some) = phase { return true }
+        return false
+    }
+
     public var handleTarget: CGRect? {
         switch phase {
         case .choosing(let hover), .pressing(_, let hover):
@@ -181,7 +189,7 @@ public struct ScreenshotSession: Sendable {
                 phase = .pressing(origin: point, hover: window(at: point))
             }
         case .annotating(let selection, _):
-            if let handle = grabbedHandle(at: point, on: selection) {
+            if let handle = grabbedHandle(at: point, on: selection, reach: Self.handleGrabReach) {
                 startResize(handle, on: selection, at: point)
             } else {
                 phase = .annotating(selection: selection, draft: Draft(style: style, start: point))
@@ -272,9 +280,9 @@ public struct ScreenshotSession: Sendable {
         return nil
     }
 
-    private func grabbedHandle(at point: CGPoint, on rect: CGRect?) -> SelectionHandle? {
+    private func grabbedHandle(at point: CGPoint, on rect: CGRect?, reach: CGFloat = ScreenshotSession.handleRadius) -> SelectionHandle? {
         guard let rect else { return nil }
-        return SelectionHandle.hit(point, in: handleLayout(for: rect), radius: Self.handleRadius)
+        return SelectionHandle.hit(point, in: handleLayout(for: rect), radius: reach)
     }
 
     /// The offset runs to the handle as drawn, which may sit inside an edge that is off screen or under the Dock.

@@ -455,3 +455,23 @@ private let usableMain = CGRect(x: 0, y: 70, width: 1440, height: 805)
     #expect(layout.minX == ScreenshotSession.handleClearance)
     #expect(layout.maxX == mainDisplay.maxX - ScreenshotSession.handleClearance)
 }
+
+@Test func aPressNearButNotOnACornerHandleStartsAMark() {
+    var session = makeSession()
+    drag(&session, from: CGPoint(x: 200, y: 200), to: CGPoint(x: 600, y: 500))
+    let selection = CGRect(x: 200, y: 200, width: 400, height: 300)
+    #expect(selected(session) == selection)
+    _ = session.handle(.mouseDown(CGPoint(x: 207, y: 207)))
+    #expect(session.activeHandle == nil)
+    #expect(session.isDrawing)
+    _ = session.handle(.mouseUp(CGPoint(x: 260, y: 260)))
+    #expect(selected(session) == selection)
+    #expect(session.history.annotations.count == 1)
+}
+
+@Test func aPressOnACornerHandleStillResizes() {
+    var session = makeSession()
+    drag(&session, from: CGPoint(x: 200, y: 200), to: CGPoint(x: 600, y: 500))
+    _ = session.handle(.mouseDown(CGPoint(x: 202, y: 202)))
+    #expect(session.activeHandle == .bottomLeft)
+}

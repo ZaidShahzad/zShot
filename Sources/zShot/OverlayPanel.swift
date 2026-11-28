@@ -24,6 +24,7 @@ final class OverlayPanel: NSPanel {
     private var renderedTool = Tool.arrow
     /// The handle being dragged, as last rendered.
     private var draggedHandle: SelectionHandle?
+    private var isDrawing = false
 
     init(screen: NSScreen) {
         displayScreen = screen
@@ -141,6 +142,7 @@ final class OverlayPanel: NSPanel {
         CATransaction.commit()
         renderedHandles = handleRect
         draggedHandle = session.activeHandle
+        isDrawing = session.isDrawing
         // A new Selection or Tool changes the pointer without the mouse moving.
         let pointerChanged = selection != nil && (renderedSelection == nil || session.style.tool != renderedTool)
         renderedSelection = selection
@@ -229,6 +231,8 @@ final class OverlayPanel: NSPanel {
             } else {
                 if let draggedHandle {
                     ResizeCursor.cursor(for: draggedHandle).set()
+                } else if isDrawing {
+                    ToolCursor.cursor(for: renderedTool).set()
                 }
                 onInput?(.mouseDragged(globalPoint(event)))
             }
@@ -256,11 +260,21 @@ final class OverlayPanel: NSPanel {
     }
 
     /// Set on every move: zShot never activates, so cursor rects alone don't reliably hold. `point` is in global points.
+    /// For views whose cursor updates should follow the same rules as mouse moves.
+    func refreshPointer() {
+        updatePointer(at: NSEvent.mouseLocation)
+    }
+
     private func updatePointer(at point: CGPoint) {
-        if isOverToolbar(convertPoint(fromScreen: point)) {
+        // While a mark is being drawn the pointer stays the tool, wherever it passes.
+        if isDrawing {
+            ToolCursor.cursor(for: renderedTool).set()
+        } else if isOverToolbar(convertPoint(fromScreen: point)) {
             NSCursor.arrow.set()
         } else if let rect = renderedHandles,
-                  let handle = SelectionHandle.hit(point, in: rect, radius: ScreenshotSession.handleRadius) {
+                  let handle = SelectionHandle.hit(
+                      point, in: rect,
+                      radius: renderedSelection == nil ? ScreenshotSession.handleRadius : ScreenshotSession.handleGrabReach) {
             ResizeCursor.cursor(for: handle).set()
         } else if let selection = renderedSelection, selection.contains(point) {
             ToolCursor.cursor(for: renderedTool).set()
@@ -326,7 +340,11 @@ private final class BackdropView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        ScreenshotCursor.shared.set()
+        if let panel = window as? OverlayPanel {
+            panel.refreshPointer()
+        } else {
+            ScreenshotCursor.shared.set()
+        }
     }
 }
 
