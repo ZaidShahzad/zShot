@@ -36,11 +36,9 @@ public struct WindowTarget: Equatable, Sendable {
             inFront: inFront.map { $0.offsetBy(dx: dx, dy: dy) })
     }
 
-    /// The window as it looks once lifted in front of every other window: only `edges`, the menu bar and Dock strips, still cover it.
-    /// nil when no other window covers it, so lifting it would change nothing.
-    public func lifted(under edges: [CGRect]) -> WindowTarget? {
-        guard covered.contains(where: { !WindowRegions.subtract(edges, from: $0).isEmpty }) else { return nil }
-        return WindowRegions.target(id: id, frame: frame, under: edges)
+    /// The window shown whole, in front of everything: nothing covers it.
+    public var whole: WindowTarget {
+        WindowRegions.target(id: id, frame: frame, under: [])
     }
 }
 

@@ -10,7 +10,7 @@ final class ScreenshotController {
     private var panels: [OverlayPanel] = []
     private var session: ScreenshotSession?
     private var freezeTask: Task<[DisplayImage]?, Never>?
-    /// The menu bar and Dock strips of every display, in front of every window.
+    /// The menu bar and Dock strips of every display.
     private var screenEdges: [CGRect] = []
     private var lift: Lift?
 
@@ -60,7 +60,8 @@ final class ScreenshotController {
         let mouse = NSEvent.mouseLocation
         let displays = panels.map { $0.screenFrame }
         session = ScreenshotSession(displays: displays, windows: [], style: preferences.toolStyle, mouse: mouse)
-        session?.handleArea = panels.map { $0.displayScreen.visibleFrame }
+        // Handles only need to stay on the display; the Dock and menu bar don't limit the highlight.
+        session?.handleArea = panels.map { $0.screenFrame }
         // TEMP diagnostics for the handle cut-off bug; remove once fixed.
         for panel in panels {
             Log.app.notice("diag screen frame=\(NSStringFromRect(panel.screenFrame), privacy: .public) visible=\(NSStringFromRect(panel.displayScreen.visibleFrame), privacy: .public) scale=\(panel.displayScreen.backingScaleFactor, privacy: .public)")
@@ -76,13 +77,11 @@ final class ScreenshotController {
         }
 
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        // The Dock's and menu bar's own windows can span the whole display, which reads as an invisible overlay,
-        // so the strips they take are put in front of every window instead.
+        // The menu bar and Dock strips. A chosen window behind them is lifted over them so the whole window shows.
         screenEdges = panels.flatMap { WindowRegions.subtract($0.displayScreen.visibleFrame, from: $0.screenFrame) }
-        let edgeWindows = screenEdges.map { ScreenWindow(id: 0, frame: $0, isTarget: false) }
         Task { [weak self] in
             let windows = await Task.detached(priority: .userInitiated) {
-                WindowRegions.targets(edgeWindows + WindowList.snapshot(primaryHeight: primaryHeight), displays: displays)
+                WindowRegions.targets(WindowList.snapshot(primaryHeight: primaryHeight), displays: displays)
             }.value
             guard let self, self.entry == entry, self.session != nil else { return }
             self.session?.setWindows(windows)
@@ -142,7 +141,11 @@ final class ScreenshotController {
     /// Starts lifting the chosen window when it is partly covered, and drops the lift when the Selection moves off it.
     /// Never blocks input: the capture runs on its own and the panels show it when it lands.
     private func updateLift() {
-        let target = session?.selectedWindow?.lifted(under: screenEdges)
+        let edges = screenEdges
+        let target = session?.selectedWindow.flatMap { window -> WindowTarget? in
+            let behindBar = edges.contains { !$0.intersection(window.frame).isEmpty }
+            return window.covered.isEmpty && !behindBar ? nil : window.whole
+        }
         guard target != lift?.target else { return }
         dropLift()
         guard let target else { return }
