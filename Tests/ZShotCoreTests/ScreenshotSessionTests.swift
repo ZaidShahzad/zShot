@@ -849,3 +849,165 @@ private func key(_ keyCode: UInt16, _ characters: String) -> Input? {
     drag(&session, from: CGPoint(x: 1400, y: 800), to: CGPoint(x: 1420, y: 790))
     #expect(selected(session) == CGRect(x: 1000, y: 790, width: 420, height: 60))
 }
+
+// MARK: Editing text
+
+/// A double-click as the overlay sends it: a plain click, then the second press in place of its mouseDown.
+private func doubleClick(_ session: inout ScreenshotSession, at point: CGPoint) {
+    click(&session, at: point)
+    _ = session.handle(.doubleClick(point))
+    _ = session.handle(.mouseUp(point))
+}
+
+private let secondTextPoint = CGPoint(x: 1300, y: 830)
+
+@Test func doubleClickingAPlacedTextTypesIntoItWithAnyTool() throws {
+    var session = placedTextSession()
+    let inside = middle(of: try #require(session.pickedFrame))
+    _ = session.handle(.command(.selectTool(.arrow)))
+    doubleClick(&session, at: inside)
+    #expect(session.typingAnnotation == text("Hi", at: textPoint))
+    #expect(session.pickedAnnotation == nil)
+    // Shown once, in place of the original.
+    #expect(session.annotations == [text("Hi", at: textPoint)])
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    _ = press(&session, 7, "x")
+    #expect(session.annotations == [text("Hix", at: textPoint)])
+    #expect(session.style.tool == .arrow)
+}
+
+@Test func returnReplacesTheEditedTextInPlaceAsOneStep() {
+    var session = placedTextSession("one")
+    click(&session, at: secondTextPoint)
+    _ = session.handle(.typed("two"))
+    _ = session.handle(.commitText)
+    doubleClick(&session, at: middle(of: AnnotationRenderer.textBounds("one", at: textPoint, size: 24)))
+    _ = press(&session, 51, "\u{7f}")
+    _ = press(&session, 0, "a")
+    _ = press(&session, 36, "\r")
+    #expect(session.typingAnnotation == nil)
+    #expect(session.history.annotations == [text("ona", at: textPoint), text("two", at: secondTextPoint)])
+    // Picked again, like a freshly committed text.
+    #expect(session.pickedAnnotation == 0)
+
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations == [text("one", at: textPoint), text("two", at: secondTextPoint)])
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations == [text("one", at: textPoint)])
+}
+
+@Test func escPutsTheEditedTextBackAsItWasWithNoStep() throws {
+    var session = placedTextSession()
+    doubleClick(&session, at: middle(of: try #require(session.pickedFrame)))
+    _ = press(&session, 51, "\u{7f}")
+    _ = press(&session, 7, "x")
+    _ = session.handle(.command(.selectSwatch(.green)))
+    let outcome = press(&session, 53, "\u{1b}")
+    #expect(outcome == nil)
+    #expect(session.typingAnnotation == nil)
+    #expect(session.annotations == [text("Hi", at: textPoint)])
+    #expect(session.pickedAnnotation == 0)
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations.isEmpty)
+}
+
+@Test func editingKeepsTheTextsOwnSizeAndColorAndAnUnchangedCommitAddsNoStep() throws {
+    var session = textSession()
+    _ = session.handle(.command(.selectSwatch(.blue)))
+    _ = session.handle(.command(.selectThickness(.thin)))
+    click(&session, at: textPoint)
+    _ = session.handle(.typed("Hi"))
+    _ = session.handle(.commitText)
+    // Grown by its bottom-right corner from 16 to 32 pt.
+    let frame = try #require(session.pickedFrame)
+    let before = AnnotationRenderer.textBounds("Hi", at: textPoint, size: 16)
+    let corner = CGPoint(x: frame.maxX, y: frame.minY)
+    drag(&session, from: corner, to: CGPoint(x: corner.x + before.width, y: corner.y - before.height))
+    let grown = try #require(textLayout(session.history.annotations.first))
+    #expect(isNear(grown.size, 32))
+
+    _ = session.handle(.command(.selectSwatch(.red)))
+    _ = session.handle(.command(.selectThickness(.thick)))
+    doubleClick(&session, at: middle(of: try #require(session.pickedFrame)))
+    let editing = try #require(session.typingAnnotation)
+    #expect(editing.swatch == .blue)
+    #expect(editing.thickness == .thin)
+    #expect(textLayout(editing).map { $0.string == "Hi" && isNear($0.size, 32) } == true)
+    #expect(textLayout(editing)?.origin == grown.origin)
+
+    _ = press(&session, 36, "\r")
+    #expect(session.pickedAnnotation == 0)
+    // The last step is still the resize.
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations == [text("Hi", at: textPoint, swatch: .blue, thickness: .thin)])
+}
+
+@Test func changingColorOrThicknessWhileEditingRestylesTheText() throws {
+    var session = placedTextSession()
+    doubleClick(&session, at: middle(of: try #require(session.pickedFrame)))
+    _ = session.handle(.command(.selectSwatch(.green)))
+    #expect(session.typingAnnotation == text("Hi", at: textPoint, swatch: .green))
+    _ = session.handle(.command(.selectThickness(.thick)))
+    #expect(session.typingAnnotation == text("Hi", at: textPoint, swatch: .green, thickness: .thick))
+    _ = press(&session, 36, "\r")
+    #expect(session.history.annotations == [text("Hi", at: textPoint, swatch: .green, thickness: .thick)])
+    _ = session.handle(.command(.undo))
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+}
+
+@Test func emptyingTheEditedTextRemovesItAsOneStep() throws {
+    var session = placedTextSession()
+    doubleClick(&session, at: middle(of: try #require(session.pickedFrame)))
+    _ = press(&session, 51, "\u{7f}")
+    _ = press(&session, 51, "\u{7f}")
+    #expect(session.annotations == [text("", at: textPoint)])
+    _ = press(&session, 36, "\r")
+    #expect(session.history.annotations.isEmpty)
+    #expect(session.annotations.isEmpty)
+    #expect(session.pickedAnnotation == nil)
+    let undo = session.handle(.command(.undo))
+    #expect(undo == nil)
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+}
+
+@Test func clickingElsewhereCommitsTheEdit() throws {
+    var session = placedTextSession()
+    doubleClick(&session, at: middle(of: try #require(session.pickedFrame)))
+    _ = session.handle(.typed("!"))
+    click(&session, at: secondTextPoint)
+    #expect(session.history.annotations == [text("Hi!", at: textPoint)])
+    #expect(session.typingAnnotation == text("", at: secondTextPoint))
+}
+
+@Test func undoWhileEditingTakesBackTheEditAndRedoBringsItBack() throws {
+    var session = placedTextSession()
+    doubleClick(&session, at: middle(of: try #require(session.pickedFrame)))
+    _ = session.handle(.typed("!"))
+    let undo = press(&session, 6, "z", command: true)
+    #expect(undo == nil)
+    #expect(session.typingAnnotation == nil)
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+    _ = session.handle(.command(.redo))
+    #expect(session.history.annotations == [text("Hi!", at: textPoint)])
+}
+
+@Test func theSecondPressOfADoubleClickDoesNotMoveTheText() throws {
+    var session = placedTextSession()
+    let inside = middle(of: try #require(session.pickedFrame))
+    let nudged = CGPoint(x: inside.x + 3, y: inside.y - 2)
+    click(&session, at: inside)
+    _ = session.handle(.doubleClick(inside))
+    #expect(!session.isMovingPicked)
+    _ = session.handle(.mouseDragged(nudged))
+    _ = session.handle(.mouseUp(nudged))
+    #expect(session.annotations == [text("Hi", at: textPoint)])
+    _ = press(&session, 36, "\r")
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+}
+
+@Test func aDoubleClickAwayFromAnyTextIsAPlainPress() {
+    var session = placedTextSession()
+    doubleClick(&session, at: secondTextPoint)
+    #expect(session.typingAnnotation == text("", at: secondTextPoint))
+    #expect(session.history.annotations == [text("Hi", at: textPoint)])
+}

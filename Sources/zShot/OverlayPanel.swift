@@ -243,7 +243,9 @@ final class OverlayPanel: NSPanel {
             } else {
                 // A press anywhere else, such as one starting a mark, closes the Toolbar's choices.
                 toolStrip.closeChoices()
-                onInput?(.mouseDown(globalPoint(event)))
+                // The second press of a double-click edits the text the first one picked, so it must not also grab it.
+                let point = globalPoint(event)
+                onInput?(event.clickCount == 2 ? .doubleClick(point) : .mouseDown(point))
                 if isMovingPicked {
                     NSCursor.closedHand.set()
                 }

@@ -25,6 +25,8 @@ public enum Input: Equatable, Sendable {
     case mouseDown(CGPoint)
     case mouseDragged(CGPoint)
     case mouseUp(CGPoint)
+    /// The second press of a double-click, sent in place of its `mouseDown`. On a placed text it types into that text again.
+    case doubleClick(CGPoint)
     case shiftChanged(Bool)
     case command(Command)
     /// Appends to the text being typed. A new line is "\n".
@@ -68,7 +70,8 @@ public struct ScreenshotSession: Sendable {
     public var handleArea: [CGRect] = []
     /// Set only while annotating with no draft: a press either grabs a handle or starts an Annotation.
     private var resize: Resize?
-    /// Set only while annotating with no draft: the text being typed with the text Tool. A press anywhere commits it.
+    /// Set only while annotating with no draft: the text being typed with the text Tool, or a placed text being edited.
+    /// A press anywhere commits it.
     private var typing: TextDraft?
     /// The placed Annotation whose box and handles show, as an index into `history.annotations`. A press inside its box moves it
     /// and its handles scale it. Only Annotations with `Shape.bounds` can be picked: so far, text.
@@ -114,10 +117,17 @@ public struct ScreenshotSession: Sendable {
     }
 
     /// Takes the current color and thickness until it is committed, so changing either restyles it live.
+    /// An edited text keeps its own until the user picks another.
     private struct TextDraft: Sendable {
         /// The text's top-left corner.
         let origin: CGPoint
         var text = ""
+        /// The placed text being edited, as an index into `history.annotations`. Nil for a new text.
+        var editing: Int? = nil
+        /// An edited text's own color. Nil takes the current style's.
+        var swatch: Swatch? = nil
+        /// An edited text's own Thickness and font size. Nil takes the current style's.
+        var sizing: (thickness: Thickness, size: CGFloat)? = nil
     }
 
     /// A handle drag. It always resizes the Selection as it was at the press, so dragging past the opposite edge flips cleanly.
@@ -210,22 +220,28 @@ public struct ScreenshotSession: Sendable {
         setWindows(windows)
     }
 
-    /// The text being typed, as it should appear right now. Nil when no text is being typed; keys then type into it.
+    /// The text being typed or edited, as it should appear right now. Nil when no text is being typed; keys then type into it.
     public var typingAnnotation: Annotation? {
-        typing.map {
-            Annotation(shape: .text($0.text, at: $0.origin, size: style.thickness.fontSize), swatch: style.swatch, thickness: style.thickness)
-        }
+        guard let typing else { return nil }
+        let thickness = typing.sizing?.thickness ?? style.thickness
+        return Annotation(
+            shape: .text(typing.text, at: typing.origin, size: typing.sizing?.size ?? thickness.fontSize),
+            swatch: typing.swatch ?? style.swatch, thickness: thickness)
     }
 
-    /// History, with the picked Annotation where it is being dragged, plus the Annotation being drawn or typed,
-    /// as it should appear right now.
+    /// History, with the picked Annotation where it is being dragged and the text being edited in place of its original,
+    /// plus the Annotation being drawn or typed, as it should appear right now.
     public var annotations: [Annotation] {
         var shown = history.annotations
         if let transform, let pickedAnnotation {
             shown[pickedAnnotation] = transform.current
         }
         if let typingAnnotation {
-            shown.append(typingAnnotation)
+            if let editing = typing?.editing {
+                shown[editing] = typingAnnotation
+            } else {
+                shown.append(typingAnnotation)
+            }
         } else if case .annotating(_, let draft?) = phase {
             shown.append(draft.annotation(constrained: shiftDown))
         }
@@ -260,6 +276,11 @@ public struct ScreenshotSession: Sendable {
         case .mouseUp(let point):
             mouse = point
             mouseUp(at: point)
+        case .doubleClick(let point):
+            mouse = point
+            if !editText(at: point) {
+                mouseDown(at: point)
+            }
         case .shiftChanged(let down):
             shiftDown = down
         case .command(let command):
@@ -273,6 +294,10 @@ public struct ScreenshotSession: Sendable {
         case .commitText:
             commitTyping()
         case .discardText:
+            // An edited text goes back to how it was, picked as it was before the double-click.
+            if let editing = typing?.editing {
+                pickedAnnotation = editing
+            }
             typing = nil
         }
         return nil
@@ -384,7 +409,11 @@ public struct ScreenshotSession: Sendable {
             pickedAnnotation = nil
             transform = nil
         case .undo:
-            // Undo first drops the text being typed. With nothing typed yet it undoes the last Annotation as usual.
+            // An edit is committed first, so undo takes back exactly the edit and redo can bring it back.
+            if typing?.editing != nil {
+                commitTyping()
+            }
+            // Undo first drops a new text being typed. With nothing typed yet it undoes the last Annotation as usual.
             let typedSomething = typingAnnotation.map { !$0.shape.isDegenerate } ?? false
             typing = nil
             transform = nil
@@ -392,6 +421,10 @@ public struct ScreenshotSession: Sendable {
             if !typedSomething && !history.undo() { return .cancel }
             unpickIfCountChanged(from: count)
         case .redo:
+            // A redone step could shift what the edited text's index points at.
+            if typing?.editing != nil {
+                commitTyping()
+            }
             transform = nil
             let count = history.annotations.count
             history.redo()
@@ -420,8 +453,10 @@ public struct ScreenshotSession: Sendable {
             style.tool = tool
         case .selectSwatch(let swatch):
             style.swatch = swatch
+            typing?.swatch = nil
         case .selectThickness(let thickness):
             style.thickness = thickness
+            typing?.sizing = nil
         }
         return nil
     }
@@ -444,13 +479,44 @@ public struct ScreenshotSession: Sendable {
         }
     }
 
-    /// Adds the text being typed as one Annotation, unless it is blank, and picks it. Stops typing.
+    /// Adds the text being typed as one Annotation, unless it is blank, and picks it. An edited text is replaced in place as
+    /// one step and picked, or removed as one step if left blank; an unchanged one adds no step. Stops typing.
     private mutating func commitTyping() {
-        if let typingAnnotation, !typingAnnotation.shape.isDegenerate {
-            history.add(typingAnnotation)
+        guard let typed = typingAnnotation else { return }
+        let editing = typing?.editing
+        typing = nil
+        if let editing {
+            if typed.shape.isDegenerate {
+                history.remove(at: editing)
+                pickedAnnotation = nil
+            } else {
+                if typed != history.annotations[editing] {
+                    history.replace(at: editing, with: typed)
+                }
+                pickedAnnotation = editing
+            }
+        } else if !typed.shape.isDegenerate {
+            history.add(typed)
             pickedAnnotation = history.annotations.count - 1
         }
-        typing = nil
+    }
+
+    /// A double-click on a placed text types into it again with its words, place, size, and color, the caret at the end.
+    /// False when there is no text under `point`, so the press counts as a plain one.
+    private mutating func editText(at point: CGPoint) -> Bool {
+        guard case .annotating(_, .none) = phase else { return false }
+        commitTransform()
+        commitTyping()
+        // The picked box, handles included, takes the press before the texts under it, as in `mouseDown`.
+        let index = grabPicked(at: point) == nil ? pickableAnnotation(at: point) : pickedAnnotation
+        guard let index else { return false }
+        let original = history.annotations[index]
+        guard case .text(let string, let origin, let size) = original.shape else { return false }
+        pickedAnnotation = nil
+        typing = TextDraft(
+            origin: origin, text: string, editing: index, swatch: original.swatch,
+            sizing: (thickness: original.thickness, size: size))
+        return true
     }
 
     /// Records the drag on the picked Annotation as one step, unless it went nowhere.
