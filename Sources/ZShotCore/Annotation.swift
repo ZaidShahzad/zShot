@@ -67,7 +67,11 @@ public enum Shape: Equatable, Sendable {
         case .rectangle:
             return .rectangle(Geometry.rect(from: start, to: constrained ? Geometry.squared(from: start, to: end) : end))
         case .circle:
-            return .ellipse(Geometry.rect(from: start, to: constrained ? Geometry.squared(from: start, to: end) : end))
+            // The ellipse passes through the press point and the pointer, so its edge stays under the cursor the way a
+            // rectangle's corner does. Same center as the drag box, radii grown by √2.
+            let box = Geometry.rect(from: start, to: constrained ? Geometry.squared(from: start, to: end) : end)
+            let grow = (CGFloat(2).squareRoot() - 1) / 2
+            return .ellipse(box.insetBy(dx: -box.width * grow, dy: -box.height * grow))
         }
     }
 

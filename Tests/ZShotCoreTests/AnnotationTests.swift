@@ -29,7 +29,13 @@ private func isClose(_ a: CGPoint, _ b: CGPoint) -> Bool {
 
 @Test func constrainedShapes() {
     let end = CGPoint(x: 160, y: 120)
-    #expect(Shape.make(tool: .circle, start: origin, end: end, constrained: true) == .ellipse(CGRect(x: 100, y: 100, width: 60, height: 60)))
+    guard case .ellipse(let circle) = Shape.make(tool: .circle, start: origin, end: end, constrained: true) else {
+        Issue.record("expected an ellipse")
+        return
+    }
+    #expect(abs(circle.width - circle.height) < 0.001)
+    #expect(passesThrough(circle, origin))
+    #expect(passesThrough(circle, CGPoint(x: 160, y: 160)))
     #expect(Shape.make(tool: .rectangle, start: origin, end: end, constrained: false) == .rectangle(CGRect(x: 100, y: 100, width: 60, height: 20)))
     #expect(Shape.make(tool: .line, start: origin, end: CGPoint(x: 100, y: 150), constrained: true) == .line(from: origin, to: CGPoint(x: 100, y: 150)))
 }
@@ -62,4 +68,22 @@ private func isClose(_ a: CGPoint, _ b: CGPoint) -> Bool {
     let redid = history.redo()
     #expect(redid == false)
     #expect(history.annotations == [second])
+}
+
+private func passesThrough(_ ellipse: CGRect, _ point: CGPoint) -> Bool {
+    let dx = (point.x - ellipse.midX) / (ellipse.width / 2)
+    let dy = (point.y - ellipse.midY) / (ellipse.height / 2)
+    return abs(dx * dx + dy * dy - 1) < 0.001
+}
+
+@Test func circleOutlineRunsThroughThePressAndThePointer() {
+    let press = CGPoint(x: 100, y: 100)
+    let pointer = CGPoint(x: 180, y: 140)
+    guard case .ellipse(let ellipse) = Shape.make(tool: .circle, start: press, end: pointer, constrained: false) else {
+        Issue.record("expected an ellipse")
+        return
+    }
+    #expect(passesThrough(ellipse, press))
+    #expect(passesThrough(ellipse, pointer))
+    #expect(ellipse.midX == 140 && ellipse.midY == 120)
 }

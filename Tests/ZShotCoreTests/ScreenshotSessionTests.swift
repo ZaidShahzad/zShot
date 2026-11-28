@@ -243,7 +243,8 @@ private func annotatingSession() -> ScreenshotSession {
     _ = session.handle(.command(.selectSwatch(.blue)))
     _ = session.handle(.command(.selectThickness(.thick)))
     drag(&session, from: CGPoint(x: 1100, y: 810), to: CGPoint(x: 1150, y: 830))
-    let expected = Annotation(shape: .ellipse(CGRect(x: 1100, y: 810, width: 50, height: 20)), swatch: .blue, thickness: .thick)
+    let circle = Shape.make(tool: .circle, start: CGPoint(x: 1100, y: 810), end: CGPoint(x: 1150, y: 830), constrained: false)
+    let expected = Annotation(shape: circle, swatch: .blue, thickness: .thick)
     #expect(session.history.annotations == [expected])
 }
 
